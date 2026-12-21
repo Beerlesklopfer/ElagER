@@ -1,23 +1,29 @@
 {{- /* SPDX-FileCopyrightText: 2026 ElagER contributors */ -}}
 {{- /* SPDX-License-Identifier: AGPL-3.0-only */ -}}
+{{- $impressum := site.GetPage "/impressum" }}
+{{- $signatur := site.GetPage "/code-signing-policy" }}
 <footer class="fuss">
-  <p class="abgrenzung"><strong>Kompatibel zu EleLa (<a href="https://www.elela.de">www.elela.de</a>) – kein offizielles Projekt von EleLa/MmVisual.</strong></p>
+  <p class="abgrenzung"><strong>{{ T "fuss_abgrenzung" | safeHTML }}</strong></p>
   <p>
-    ElagER ist freie Software unter der
-    <a href="{{ site.Params.repo }}/blob/development/LICENSE">GNU Affero General Public License v3.0</a>
-    (AGPL-3.0-only). Wer ElagER verändert und anderen über ein Netzwerk zur Verfügung stellt, muss ihnen den Quelltext anbieten.
+    {{ T "fuss_lizenz" (dict "url" (printf "%s/blob/development/LICENSE" site.Params.repo)) | safeHTML }}
   </p>
   <ul class="fuss-links">
-    <li><a href="{{ "handbuch/" | relURL }}">Handbuch</a></li>
-    <li><a href="{{ site.Params.repo }}">Quelltext auf GitHub</a></li>
-    <li><a href="{{ site.Params.repo }}/blob/development/Changelog.md">Änderungen</a></li>
-    <li><a href="{{ site.Params.repo }}/issues">Fehler melden</a></li>
-    <li><a href="{{ "impressum/" | relURL }}">Impressum</a></li>
-    <li><a href="{{ "impressum/#datenschutz" | relURL }}">Datenschutz</a></li>
+    <li><a href="{{ "handbuch/" | relURL }}"{{ if ne site.Language.Lang "de" }} hreflang="de"{{ end }}>{{ T "fuss_handbuch" }}</a></li>
+    <li><a href="{{ site.Params.repo }}">{{ T "fuss_quelltext" }}</a></li>
+    <li><a href="{{ site.Params.repo }}/blob/development/Changelog.md">{{ T "fuss_aenderungen" }}</a></li>
+    <li><a href="{{ site.Params.repo }}/issues">{{ T "fuss_fehler" }}</a></li>
+    {{- with $impressum }}
+    <li><a href="{{ .RelPermalink }}">{{ T "fuss_impressum" }}</a></li>
+    <li><a href="{{ .RelPermalink }}#{{ T "anker_datenschutz" }}">{{ T "fuss_datenschutz" }}</a></li>
+    {{- end }}
+    {{- with $signatur }}
+    <li><a href="{{ .RelPermalink }}">{{ T "fuss_signatur" }}</a></li>
+    {{- end }}
   </ul>
   {{- with site.Params.matomo }}
-  <p class="leise">Besucherstatistik mit Matomo ({{ (urls.Parse .url).Host }}) nur mit Ihrer Einwilligung, auf einem eigenen Server in der EU, siehe <a href="{{ "impressum/#matomo" | relURL }}">Datenschutz</a>.
-    <a href="{{ "impressum/#matomo" | relURL }}" data-statistik-einstellung hidden>Statistik-Einstellung ändern</a></p>
+  {{- $matomo := printf "%s#matomo" ($impressum.RelPermalink | default ("impressum/" | relURL)) }}
+  <p class="leise">{{ T "fuss_statistik" (dict "host" (urls.Parse .url).Host "url" $matomo) | safeHTML }}
+    <a href="{{ $matomo }}" data-statistik-einstellung hidden>{{ T "fuss_statistik_aendern" }}</a></p>
   {{- end }}
   <p class="leise">© 2026 ElagER contributors</p>
 </footer>

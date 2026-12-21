@@ -3,15 +3,15 @@
 {{- /* Consent bar for the visitor statistics, early in the DOM (keyboard and
        screen readers reach it first), shown at the bottom by CSS. */ -}}
 {{- if and site.Params.matomo hugo.IsProduction }}
-<div class="statistik" id="statistik" role="region" tabindex="-1" aria-label="Cookies für die Besucherstatistik" hidden>
+{{- $matomo := printf "%s#matomo" ((site.GetPage "/impressum").RelPermalink | default ("impressum/" | relURL)) }}
+<div class="statistik" id="statistik" role="region" tabindex="-1" aria-label="{{ T "statistik_label" }}" hidden>
   <p id="statistik-text">
-    <strong>Cookies?</strong> Nur wenn Sie zustimmen: Matomo zählt dann mit Cookies Besuche und Downloads,
-    auf unserem eigenen Server in der EU, mit gekürzter IP-Adresse.
-    <a href="{{ "impressum/#matomo" | relURL }}">Mehr dazu</a>
+    {{ T "statistik_text" | safeHTML }}
+    <a href="{{ $matomo }}">{{ T "statistik_mehr" }}</a>
   </p>
   <p class="statistik-knoepfe">
-    <button type="button" data-wahl="ja">Zustimmen</button>
-    <button type="button" data-wahl="nein">Ablehnen</button>
+    <button type="button" data-wahl="ja">{{ T "statistik_ja" }}</button>
+    <button type="button" data-wahl="nein">{{ T "statistik_nein" }}</button>
   </p>
 </div>
 {{- end }}

@@ -3,8 +3,8 @@
 {{ define "main" }}
 <main id="inhalt">
   <section class="abschnitt">
-    <h1>Seite nicht gefunden</h1>
-    <p>Diese Adresse gibt es auf elager.bernau.family nicht. Weiter zur <a href="{{ "" | relURL }}">Startseite</a> oder zu den <a href="{{ site.Params.releases }}">Downloads</a>.</p>
+    <h1>{{ T "nicht_gefunden_titel" }}</h1>
+    <p>{{ T "nicht_gefunden_text" (dict "home" site.Home.RelPermalink "releases" site.Params.releases) | safeHTML }}</p>
   </section>
 </main>
 {{ end }}

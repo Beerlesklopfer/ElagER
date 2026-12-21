@@ -57,7 +57,18 @@ Wer per E-Mail oder Telefon Kontakt aufnimmt, dessen Angaben werden nur zur Bear
 
 ### Das Programm selbst {#programm}
 
-ElagER läuft auf Ihrem eigenen Rechner oder Server und speichert Ihre Daten in Ihrer eigenen Datenbank. Es fragt nicht von sich aus im Netz nach neuen Versionen und sendet keine Nutzungsdaten. Verbindungen zu einer KI, einer Websuche (SearXNG) oder zu Netzwerkdruckern entstehen nur, wenn Sie diese selbst einrichten; dann gelten die Bedingungen dieser Anbieter. Links zu Händlern öffnet Ihr Browser.
+ElagER läuft auf Ihrem eigenen Rechner oder Server und speichert Ihre Daten in Ihrer eigenen Datenbank. Es sendet keine Nutzungsdaten (keine Telemetrie) und fragt nicht von sich aus im Netz nach neuen Versionen. Das gilt für `elager` und `elager-cli` auf allen Systemen.
+
+Verbindungen zu anderen Systemen baut ElagER nur auf, wenn Sie oder die Person, die es installiert oder betreibt, sie ausdrücklich einrichten oder anstoßen, etwa:
+
+- zum Datenbankserver (PostgreSQL, MySQL/MariaDB) aus der `EleLa.ini`,
+- zu Mailservern (IMAP, SMTP) der eingetragenen Mailkonten,
+- zu KI-Servern: einem lokalen Sprachmodell über eine OpenAI-kompatible Schnittstelle oder, wenn eingerichtet, zu Anthropic (Claude); dann gehen die Anfrage und die dafür nötigen Daten (etwa ein Kamerabild oder ein Beleg) an diesen Anbieter. Das Modell kann dabei über lesende Werkzeuge auch Lagerdaten abfragen (Suche, Bauteile, Kisten, Wissen, Datenblätter), und diese gehen dann ebenfalls an den Anbieter. Ist das Lesen von Belegen mit KI eingeschaltet, schickt ElagER eingescannte Eingangsbelege (PDF ohne Text, Fotos) beim Mailabruf oder Hochladen von sich aus an den eingestellten KI-Server,
+- zu einer Websuche (SearXNG) und zu Adressen, von denen Sie Datenblätter herunterladen lassen,
+- zu Netzwerkdruckern für Etiketten,
+- bei `elager-cli` zum eigenen ElagER-Server und seinen Git-Repositories.
+
+Zugangsdaten für Lieferanten (Mouser, DigiKey, Farnell, TME, LCSC) lassen sich in den Einstellungen hinterlegen; die aktuelle Version ruft diese Schnittstellen aber nicht auf. Für die übermittelten Daten gelten die Bedingungen der jeweiligen Anbieter. Links zu Händlern öffnet Ihr Browser. Wie die Windows-Dateien signiert werden sollen, beschreibt die [Code signing policy](/code-signing-policy/).
 
 ### Ihre Rechte {#rechte}
 

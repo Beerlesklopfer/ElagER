@@ -3,32 +3,39 @@
 
 # Screenshot gallery of the home page (demo database with made-up data).
 # Images live in site/static/img/screens/; the first one is also the
-# thumbnail next to the introduction.
+# thumbnail next to the introduction. titel_en: English caption.
 
 [[bild]]
 datei = "uebersicht.png"
 titel = "Übersicht mit Lagerwert, Mindestmengen und letzten Buchungen"
+titel_en = "Overview with stock value, minimum quantities and latest movements"
 
 [[bild]]
 datei = "bauteile.png"
 titel = "Bauteile mit Kategoriebaum"
+titel_en = "Parts with category tree"
 
 [[bild]]
 datei = "bauteil-detail.png"
 titel = "Bauteil mit Varianten, Bestand und Kanban-Karte"
+titel_en = "Part with variants, stock and Kanban card"
 
 [[bild]]
 datei = "kiste-detail.png"
 titel = "Kiste mit Fächern, Mengen und Wert"
+titel_en = "Box with compartments, quantities and value"
 
 [[bild]]
 datei = "lager.png"
 titel = "Lager: Kisten nach Ort"
+titel_en = "Inventory: boxes by location"
 
 [[bild]]
 datei = "projekt.png"
 titel = "Projekt mit Stückliste und Verfügbarkeit"
+titel_en = "Project with bill of materials and availability"
 
 [[bild]]
 datei = "ki-mcp.png"
 titel = "Einstellungen der KI-Schnittstelle (MCP)"
+titel_en = "Settings of the AI interface (MCP)"

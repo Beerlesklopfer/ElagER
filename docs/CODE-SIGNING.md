@@ -33,24 +33,10 @@ Antrag: <https://signpath.org/apply>, Bedingungen: <https://signpath.org/terms>.
 - **Freigabe von Hand:** Jede Signieranfrage gibt ein Approver bei SignPath frei. Der Job wartet darauf höchstens `SIGNPATH_WAIT_SECONDS` (Standard 3600 s) je Anfrage; größere Werte kürzt der Workflow mit Warnung auf 4500 s, damit zwei Wartezeiten und der Bau in die 180 Minuten des Jobs passen. Ein Release braucht zwei Freigaben (Programme, dann Setups). Solange ein Tag-Lauf auf Freigaben wartet, blockiert er die Concurrency-Gruppe `release` (`cancel-in-progress: false`): GitHub hält dahinter nur einen wartenden Lauf; kommt ein weiterer dazu (etwa ein zweiter main-Push), wird der ältere wartende Lauf abgebrochen.
 - **Produktname und Version:** Die Metadaten müssen den Projektnamen tragen. Die Programme haben `ProductName` „ElagER“ (`build.rs`); die Setups tragen ihren `AppName` („ElagER“ bzw. „elager-cli“). Verlangt SignPath für das Setup von `elager-cli` den Projektnamen, `VersionInfoProductName=ElagER` in `packaging/windows/elager-cli.iss` setzen.
 - **Zwei-Faktor-Anmeldung** für alle Beteiligten bei GitHub und SignPath.
-- **Seite „Code signing policy“**, verlinkt von der Startseite und den Download-Seiten (README und Download-Seite der Website `site/`). Entwurf siehe unten. Bis zur Aufnahme heißt der Link in der README „Code-Signatur“, die Website verlinkt noch nicht; nach der Aufnahme wird der Link in README und Website zu „Code signing policy“.
+- **Seite „Code signing policy“**, verlinkt von der Startseite und den Download-Seiten: auf der Website <https://elager.bernau.family/en/code-signing-policy/> (deutsch: `/code-signing-policy/`, Quelle `site/content/code-signing-policy*.md`), verlinkt aus dem Abschnitt Download der Startseite (`/#download`, `/en/#download`) und aus dem Fuß jeder Seite, dazu im README unter „Download“. Bis zur Aufnahme sagen Seite, Download-Abschnitt und README ausdrücklich, dass die Signatur in Vorbereitung und die Aufnahme beantragt ist und alle bisher veröffentlichten Versionen nicht signiert sind (ohne feste Versionsnummer); nach der Aufnahme dort die erste signierte Version nennen. Den Text der Richtlinie (Stand, Umfang, Rollen, Datenschutz) gibt es nur auf dieser Seite, nicht noch einmal hier.
+- **Datenschutzerklärung** (für das Antragsfeld „Privacy Policy URL“): <https://elager.bernau.family/en/legal-notice/#privacy> (Übersetzung; maßgeblich ist <https://elager.bernau.family/impressum/#datenschutz>), Abschnitt „The program itself“ (`#programm`) zum Programm.
+- **Download-Seite** (Antragsfeld „Download URL“): <https://elager.bernau.family/en/#download>.
 - Re-Runs: SignPath kann für GitHub die Regel `disallow_reruns` setzen; dann wird ein neu gestarteter fehlgeschlagener Release-Lauf nicht signiert – stattdessen einen neuen Tag-Build anstoßen (Tag nur nach Absprache).
-
-### Entwurf: Code signing policy
-
-Gilt erst, wenn die SignPath Foundation ElagER aufgenommen hat; bis dahin sind die Windows-Dateien unsigniert.
-
-> **Code signing policy**
->
-> Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
->
-> Signed are only the Windows release files built by the GitHub release workflow of this repository from its own source code: `elager.exe`, `elager-cli.exe`, `elager-cli-launch.exe` and the setups `elager-<version>-windows-x86_64-setup.exe` and `elager-cli-<version>-windows-x86_64-setup.exe`.
->
-> Team roles:
-> - Committers and reviewers: [repository owner](https://github.com/Beerlesklopfer)
-> - Approvers: [repository owner](https://github.com/Beerlesklopfer)
->
-> Privacy policy: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it (for example the database server, the configured AI servers, web search or supplier APIs that the user sets up).
 
 ## Einrichten im Repository
 

@@ -2,47 +2,71 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # Feature list of the home page. Facts only from README.md and Changelog.md.
+# titel/text German, titel_en/text_en the English translation (layouts/home.html
+# falls back to the German text if a translation is missing).
 
 [[eintrag]]
 titel = "Dieselbe Datenbank wie EleLa"
 text = "ElagER arbeitet direkt auf einer bestehenden EleLa-Datenbank – SQLite, PostgreSQL oder MySQL/MariaDB. Tabellen, IDs, Zeitstempel und Lagerbuchungen schreibt es so, wie EleLa sie erwartet; EleLa kann parallel weiterlaufen. Nichts muss umgezogen werden."
+titel_en = "Same database as EleLa"
+text_en = "ElagER works directly on an existing EleLa database – SQLite, PostgreSQL or MySQL/MariaDB. It writes tables, IDs, timestamps and stock movements the way EleLa expects them; EleLa can keep running in parallel. Nothing has to be migrated."
 
 [[eintrag]]
 titel = "KI-Schnittstelle (MCP)"
 text = "Über das Model Context Protocol sucht, prüft, bucht und bestellt eine KI mit 238 Werkzeugen – über HTTP, WebSocket oder lokal über stdin/stdout, etwa für Claude Code. Jede Änderung der KI steht unter eigenem Benutzernamen im Protokoll; auf Wunsch darf die KI nur lesen."
+titel_en = "AI interface (MCP)"
+text_en = "Through the Model Context Protocol an AI searches, checks, books and orders with 238 tools – over HTTP, WebSocket or locally over stdin/stdout, for example for Claude Code. Every change made by the AI is logged under its own user name; if you want, the AI may only read."
 
 [[eintrag]]
 titel = "Kamera und KI-Chat"
 text = "Ein USB-Mikroskop am Arbeitsplatz liefert der KI Bilder zum Erkennen von Bauteilen. Im Kamera-Fenster fragt ElagER selbst ein lokales Sprachmodell über eine OpenAI-kompatible Schnittstelle, etwa [Eliezer](https://eliezer.bernau.family/) (viele Modelle auf einer GPU) oder LM Studio, und liest Etiketten-Codes wie QR, Data Matrix und EAN."
+titel_en = "Camera and AI chat"
+text_en = "A USB microscope at the workstation gives the AI pictures to identify parts. In the camera window ElagER itself asks a local language model through an OpenAI-compatible interface, for example [Eliezer](https://eliezer.bernau.family/) (many models on one GPU) or LM Studio, and reads label codes such as QR, Data Matrix and EAN."
 
 [[eintrag]]
 titel = "Etiketten und Kanban-Karten"
 text = "Fach- und Kistenetiketten auf Brother-Druckern (QL und P-touch) an USB, seriell oder im Netz. Eine Kanban-Karte je Variante: gescannt zeigt sie Bestand, Lagerplätze und offene Bestellungen, Nachbestellen und Einlagern gehen von dort aus."
+titel_en = "Labels and Kanban cards"
+text_en = "Compartment and box labels on Brother printers (QL and P-touch) via USB, serial or network. One Kanban card per variant: scanned, it shows stock, storage places and open orders; reordering and putting away start from there."
 
 [[eintrag]]
 titel = "Projekte mit KiCad-Stückliste"
 text = "Die Stückliste kommt direkt aus dem KiCad-Schaltplan oder als BOM-Export. ElagER prüft die Verfügbarkeit, bucht die Produktion, bestellt Fehlteile und gibt Revisionen als Git-Tags frei."
+titel_en = "Projects with KiCad bill of materials"
+text_en = "The bill of materials comes directly from the KiCad schematic or as a BOM export. ElagER checks availability, books the production, orders missing parts and releases revisions as Git tags."
 
 [[eintrag]]
 titel = "Lager, Bestellungen, Inventur"
 text = "Kisten mit Fächer-Raster, Bestellungen nach Lieferant, Einlagern mit Verpackungseinheit und gewichtetem Einkaufspreis, Lagerwert und Inventurliste."
+titel_en = "Inventory, purchase orders, stocktaking"
+text_en = "Boxes with a grid of compartments, purchase orders by supplier, putting away with packaging unit and weighted purchase price, stock value and stocktaking list."
 
 [[eintrag]]
 titel = "Rechnungen und Buchhaltung"
 text = "Rechnungen mit E-Rechnung, Eingangsbelege, Buchungsjournal mit EÜR, Festschreibung und DATEV-Export. Der Bankabgleich liest Kontoauszüge (CAMT.053/.052, MT940) und PayPal-Exporte ein und schlägt zu jedem Umsatz die passende Rechnung oder den Eingangsbeleg vor, auch Sammelzahlungen – gebucht wird erst nach Bestätigung; je Bankkonto ein eigenes Sachkonto und eine Eröffnungsbuchung."
+titel_en = "Invoices and accounting"
+text_en = "Invoices with e-invoicing, incoming documents, booking journal with EÜR (German cash-basis accounting), period locking and DATEV export. Bank reconciliation reads bank statements (CAMT.053/.052, MT940) and PayPal exports and suggests the matching invoice or incoming document for every transaction, including collective payments – nothing is booked before you confirm; every bank account has its own ledger account and an opening booking."
 
 [[eintrag]]
 titel = "Anmeldung mit Rollen"
 text = "Eigene Benutzer mit Rollen – admin, lager, entwickler, buchhaltung, lesen – oder selbst angelegten. Der Server prüft jede ändernde Anfrage gegen die Rechte der Rolle; Kennwörter liegen nur als argon2id-Hash vor."
+titel_en = "Login with roles"
+text_en = "Own users with roles – admin, lager (inventory), entwickler (developer), buchhaltung (accounting), lesen (read-only) – or roles you create. The server checks every modifying request against the rights of the role; passwords are stored only as argon2id hashes."
 
 [[eintrag]]
 titel = "Server hinter nginx"
 text = "Für einen zentralen Server bringt das Debian-Paket einen System-Dienst, einen eigenen Systembenutzer und eine nginx-Site mit HTTPS und WebSocket mit. Eingeschaltet wird davon nichts automatisch."
+titel_en = "Server behind nginx"
+text_en = "For a central server the Debian package brings a system service, its own system user and an nginx site with HTTPS and WebSocket. None of it is switched on automatically."
 
 [[eintrag]]
 titel = "Datensicherung"
 text = "elager db backup sichert die Datenbank als CSV-Dateien mit Schema, Manifest und Prüfsummen – bei PostgreSQL und MySQL/MariaDB über eine Prozedur auf dem Datenbankserver, bei SQLite selbst, in jedem Fall in einem Stand und bei laufendem Server. elager db restore spielt nur in eine leere Datenbank zurück und prüft Zeilenzahlen und Prüfsummen."
+titel_en = "Backup"
+text_en = "elager db backup saves the database as CSV files with schema, manifest and checksums – for PostgreSQL and MySQL/MariaDB through a procedure on the database server, for SQLite by itself, in every case as one consistent state and while the server is running. elager db restore only restores into an empty database and checks row counts and checksums."
 
 [[eintrag]]
 titel = "Ein Programm, fünf Sprachen"
 text = "Eine Datei enthält Datenbank-Kern, REST-API, Web-Oberfläche und MCP-Server. Die Oberfläche spricht Englisch, Deutsch, Französisch, Spanisch und Portugiesisch."
+titel_en = "One program, five languages"
+text_en = "One file contains the database core, REST API, web interface and MCP server. The user interface speaks English, German, French, Spanish and Portuguese."
