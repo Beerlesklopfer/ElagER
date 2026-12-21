@@ -10,6 +10,14 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 - **Ursache behoben:** Das Laden läuft jetzt ohne Abhängigkeitsverfolgung und hängt nur noch am Fingerabdruck der `ElageR.ini`. Dieselbe Datei noch einmal geliefert (gleicher Inhalt) verwirft keine ungespeicherten Änderungen mehr, eine geänderte Datei (z. B. nach dem Speichern) wird wie bisher neu geladen.
 - **Tests:** Erster Komponententest der Oberfläche (`npm run test:ui`, Teil von `npm test`): `AiSettings` wird in jsdom eingehängt und prüft Hinzufügen, Wechsel auf Anthropic und erneute Lieferung derselben Datei. Neue Entwicklungsabhängigkeit `jsdom` (nur für Tests, MIT).
 
+### 2026-12-21 – Eingefrorene Projekte umbenennen (`feat/projekt-name-eingefroren`)
+
+- **Name, Untertitel und Beschreibung** eines als Version eingefrorenen Projekts lassen sich ändern: Knopf **Umbenennen** in der Projektansicht (neben dem gesperrten „Bearbeiten“), über die API `PUT /api/projects/<ID>` mit nur `bezeichnung`, `info`, `beschreibung`. Wie Verschieben und Lagerort gilt das als Organisation, nicht als Inhalt der Version.
+- Alles andere bleibt gesperrt: Stückliste, Positionen, Kunde, Termin, Auftrag, Projektordner, Version, Tags, Dateien; ein Body mit weiteren Feldern wird ganz abgelehnt. Ältere Versionszeilen und Projekte im Papierkorb lassen sich weiterhin nicht umbenennen. Der Name darf nicht leer sein; die Änderung steht im Änderungsprotokoll (`elager_audit`).
+- Projektordner, Git-Repository, Tags und freigegebene Dateien behalten ihre Namen – keiner davon leitet sich beim Umbenennen vom Namen ab. Der Mailordner des Projekts wird wie bisher mit umbenannt.
+- Handbuch (KiCad-Kapitel, Revisionen) ergänzt; Texte in allen fünf Sprachen.
+- Review: Knopf „Umbenennen“ nur mit Recht „Projekte“ und nicht im Nur-Lese-Betrieb (wie „Löschen“); der Mailordner folgt dem neuen Namen auch bei `Bezeichnung` in anderer Schreibweise im Body; Tests für leeren Namen als `null`, leeren Untertitel und Projekt im Papierkorb ergänzt.
+
 ### 2026-12-21 – KI fragen über Anthropic (Claude) und Auswahl rechts im Chat (`feat/ki-anthropic`)
 
 - **Claude API als KI-Server:** Ein Abschnitt `[KI <Name>]` mit dem neuen Schlüssel `Typ=Anthropic` spricht die Claude API (Messages API) statt einer OpenAI-kompatiblen Schnittstelle; ohne `Typ` bleibt alles wie bisher. `Url` ist dort optional (Standard `https://api.anthropic.com`), `ApiKey` nötig und wie bisher geheim: nie in der Oberfläche, in keinem Log, nie an eine geänderte Adresse (ohne `Url` gilt bei Claude die Standardadresse als Ziel). Umgesetzt mit dem offiziellen Rust-SDK `anthropic` (0.3, Apache-2.0) ohne eigene TLS-Abhängigkeiten: Die Anfragen gehen über den vorhandenen HTTP-Client von ElagER (hyper, rustls).

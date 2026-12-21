@@ -160,7 +160,7 @@ async fn frozen_projects_can_change_their_location() {
     let v = crud::insert(&mut tx, "projektversion", &data! {"projekt_id" => p, "bezeichnung" => "V1", "version" => "1", "revision" => "0"}).await.unwrap();
     tx.commit().await.unwrap();
     db.execute_raw(&format!("UPDATE projekt SET ProjektVersion_ID = {v} WHERE ID = {p}")).await.unwrap();
-    assert!(projects::update(db, a, p, data! {"info" => "neu"}).await.is_err());
+    assert!(projects::update(db, a, p, data! {"auftrag" => "neu"}).await.is_err());
     projects::update(db, a, p, data! {"kiste_id" => f.regal}).await.unwrap();
     assert_eq!(get(db, p).await.unwrap().projektkiste.eigen.unwrap().kiste_id, f.regal);
 }
