@@ -3675,7 +3675,8 @@ async fn create_project(State(st): State<Shared>, User(a): User, Json(mut b): Js
 
 async fn update_project(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(mut b): Json<J>) -> R<J> {
     let mail = take_mail_switch(&mut b)?;
-    let renamed = b.get("bezeichnung").is_some();
+    // keys are case-insensitive (data_from_json lowercases them)
+    let renamed = b.as_object().is_some_and(|o| o.keys().any(|k| k.eq_ignore_ascii_case("bezeichnung")));
     if b.as_object().is_some_and(|o| !o.is_empty()) {
         projects::update(&st.db, &a, id, data_from_json(&b)?).await?;
     }

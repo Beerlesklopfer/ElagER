@@ -270,6 +270,20 @@
   async function moveProject(v) {
     try { await api.put(`/projects/${sel}/parent`, { parent_id: v.id_id ?? null }); toast(t('projects.moved')); refresh(); } catch (e) { fail(e); throw e; }
   }
+  // a frozen project keeps its BOM, version and files, but name, subtitle and description are
+  // organisation (like the tree position): "Umbenennen" changes only these three
+  let renameOpen = $state(false);
+  const renameFields = $derived([
+    { key: 'bezeichnung', label: t('common.name'), required: true, wide: true, max: 100 },
+    { key: 'info', label: t('common.info'), wide: true, max: 255 },
+    { key: 'beschreibung', label: t('common.description'), type: 'textarea', hint: t('projects.rename_hint') },
+  ]);
+  const renameValues = $derived({ id: sel, bezeichnung: d?.projekt.bezeichnung ?? '', info: d?.projekt.info ?? '', beschreibung: d?.projekt.beschreibung ?? '' });
+  async function renameProject(v) {
+    if ('bezeichnung' in v && !String(v.bezeichnung ?? '').trim()) { fail(t('projects.name_required')); throw new Error('name'); }
+    for (const k of ['bezeichnung', 'info']) if (k in v) v[k] = String(v[k] ?? '').trim();
+    try { await api.put(`/projects/${sel}`, v); toast(t('projects.renamed')); refresh(); } catch (e) { fail(e); throw e; }
+  }
   // unsaved header edits go into the dialog, so its save includes them (and the header is clean after)
   function editProject() { projId = sel; projValues = { ...d.projekt, ...headChanges }; projOpen = true; }
   // KiCad opens on the machine ElagER runs on when that is this one (loopback). From a
@@ -698,6 +712,7 @@
         <button class="btn" onclick={() => (moveOpen = true)}>{t('projects.move')}</button>
         <button class="btn" onclick={() => newProject(sel)}>{t('projects.new_sub')}</button>
         <button class="btn" onclick={editProject} disabled={locked} title={locked ? t('revisions.locked') : ''}>{t('common.edit')}</button>
+        {#if locked && mayTrash && !d.projekt.id_id_version}<button class="btn" onclick={() => (renameOpen = true)} title={t('projects.rename_title')}>{t('projects.rename')}</button>{/if}
         {#if mayTrash && !d.projekt.id_id_version}
           <button class="btn danger" onclick={() => (deleteOpen = true)} disabled={!!folderLock || d.kinder.length > 0}
             title={folderLock ? t('projects.delete_locked') : d.kinder.length ? t('projects.delete_children') : t('projects.delete_hint')}>{t('projects.delete')}</button>
@@ -890,6 +905,7 @@
   </label>
 {/snippet}
 <FormDialog bind:open={projOpen} title={projId ? t('common.edit') : t('projects.new')} fields={projFields} values={projValues} onsave={saveProject} extra={projId ? null : zipField} />
+<FormDialog bind:open={renameOpen} title={t('projects.rename')} fields={renameFields} values={renameValues} onsave={renameProject} saveLabel={t('projects.rename')} />
 <FormDialog bind:open={moveOpen} title={t('projects.move')} fields={moveFields} values={{ id_id: d?.projekt.id_id ?? null }} onsave={moveProject} saveLabel={t('projects.move')} />
 <PartAssign bind:open={assignOpen} projectId={sel} target={assignTarget} line={isMainLine ? 'main' : line} onassigned={bomChanged} />
 <FormDialog bind:open={posOpen} title={posId ? t('common.edit') : t('projects.new_position')} fields={posFields} values={posValues} onsave={savePos} />
