@@ -1519,7 +1519,7 @@ ApiKey=<Schlüssel>
 .EE
 .SS [DigiKey]
 .PP
-Credentials of a DigiKey app (Product Information v4); stored, not used yet.
+DigiKey interface (Product Information API v4): search, prices and stock for supplier offers, data and datasheet of a new part, MCP tool \fBsupplier_lookup\fR, refresh of the offers. All keys apply without a restart. Setup in the handbook chapter Händler-Schnittstellen.
 .TP
 .B ClientId
 Type: text
@@ -1528,13 +1528,15 @@ Default: empty
 .br
 Values: client id of the app
 .br
-Read by: nobody – only stored (settings page), not used yet
+Read by: \fBelager\fR (the server and its commands)
 .br
-Takes effect: – (not used yet)
+Takes effect: immediately: read anew on every use
 .br
-See also: \fB[DigiKey] ClientSecret\fR
+Command line: environment \fBELAGER_DIGIKEY_CLIENT_ID\fR (take precedence over the file)
+.br
+See also: \fB[DigiKey] ClientSecret\fR, handbook (German): Händler-Schnittstellen – DigiKey
 .IP
-OAuth client id of a DigiKey app (Product Information v4).
+OAuth client id of a DigiKey app (production app with the product "Product Information V4"). Without client id and client secret the DigiKey interface stays off. The environment variable wins over the file.
 .IP
 Example:
 .EX
@@ -1549,15 +1551,17 @@ Default: empty
 .br
 Values: client secret of the app
 .br
-Read by: nobody – only stored (settings page), not used yet
+Read by: \fBelager\fR (the server and its commands)
 .br
-Takes effect: – (not used yet)
+Takes effect: immediately: read anew on every use
+.br
+Command line: environment \fBELAGER_DIGIKEY_CLIENT_SECRET\fR (take precedence over the file)
 .br
 Secret: yes – never pass it on; the GUI only shows whether it is set
 .br
 See also: \fB[DigiKey] ClientId\fR
 .IP
-OAuth client secret for \fB[DigiKey] ClientId\fR.
+OAuth client secret for \fB[DigiKey] ClientId\fR. ElagER sends it only to DigiKey's token endpoint, never shows it and never logs it. The environment variable wins over the file.
 .IP
 Example:
 .EX
@@ -1572,18 +1576,104 @@ Default: \fB0\fR
 .br
 Values: \fB0\fR or \fB1\fR
 .br
-Read by: nobody – only stored (settings page), not used yet
+Read by: \fBelager\fR (the server and its commands)
 .br
-Takes effect: – (not used yet)
+Takes effect: immediately: read anew on every use
 .br
 Written by ElagER: The settings page writes \fBSandbox=0\fR when saving if the key is missing.
 .IP
-Use DigiKey's sandbox instead of the production API.
+Use DigiKey's sandbox (\fBsandbox\-api.digikey.com\fR) instead of the production API (\fBapi.digikey.com\fR). The sandbox answers in the right structure but not necessarily with matching data; it needs a sandbox app of its own.
 .IP
 Example:
 .EX
 [DigiKey]
 Sandbox=1
+.EE
+.TP
+.B Tageslimit
+Type: whole number
+.br
+Default: \fB1000\fR
+.br
+Values: calls per day, \fB0\fR to \fB100000\fR
+.br
+Read by: \fBelager\fR (the server and its commands)
+.br
+Takes effect: immediately: read anew on every use
+.br
+Written by ElagER: The settings page writes \fBTageslimit=1000\fR when saving if the key is missing.
+.IP
+This many calls (search, product details) ElagER allows itself per day at DigiKey; DigiKey itself allows 1000 a day and 120 a minute. ElagER counts its calls, reads the rest from the answer (\fBX\-RateLimit\-Remaining\fR), waits once for a short \fBRetry\-After\fR and stops until the time given when the daily limit is reached. Answers are kept for 24 hours and then cost no call. The counter starts anew each day and after a restart.
+.IP
+Example:
+.EX
+[DigiKey]
+Tageslimit=800
+.EE
+.TP
+.B Abgleich
+Type: switch
+.br
+Default: \fB0\fR
+.br
+Values: \fB0\fR or \fB1\fR
+.br
+Read by: \fBelager\fR (the server and its commands)
+.br
+Takes effect: immediately: read anew on every use
+.br
+Written by ElagER: The settings page writes \fBAbgleich=0\fR when saving if the key is missing.
+.br
+See also: \fB[DigiKey] AbgleichStunde\fR, \fB[DigiKey] AbgleichMax\fR
+.IP
+Nightly refresh of the DigiKey offers (supplier offers with the address "DigiKey"): new price and date of the last web query (\fBWDatum\fR), one call per order number. Runs only in the server with the GUI and not with \fB\-\-readonly\fR.
+.IP
+Example:
+.EX
+[DigiKey]
+Abgleich=1
+.EE
+.TP
+.B AbgleichStunde
+Type: whole number
+.br
+Default: \fB3\fR
+.br
+Values: hour \fB0\fR to \fB23\fR (local time)
+.br
+Read by: \fBelager\fR (the server and its commands)
+.br
+Takes effect: immediately: read anew on every use
+.br
+Written by ElagER: The settings page writes \fBAbgleichStunde=3\fR when saving if the key is missing.
+.IP
+Hour in which the nightly refresh (\fB[DigiKey] Abgleich\fR) runs once a day.
+.IP
+Example:
+.EX
+[DigiKey]
+AbgleichStunde=2
+.EE
+.TP
+.B AbgleichMax
+Type: whole number
+.br
+Default: \fB200\fR
+.br
+Values: number of calls, \fB0\fR to \fB100000\fR
+.br
+Read by: \fBelager\fR (the server and its commands)
+.br
+Takes effect: immediately: read anew on every use
+.br
+Written by ElagER: The settings page writes \fBAbgleichMax=200\fR when saving if the key is missing.
+.IP
+At most this many calls are made by a refresh of all DigiKey offers (nightly or with "Alle DigiKey-Angebote abgleichen"); the rest follows next time. It also stops when \fB[DigiKey] Tageslimit\fR or DigiKey's daily limit is reached.
+.IP
+Example:
+.EX
+[DigiKey]
+AbgleichMax=300
 .EE
 .SS [Farnell]
 .PP

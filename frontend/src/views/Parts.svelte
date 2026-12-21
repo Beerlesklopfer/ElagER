@@ -3,6 +3,7 @@
 <script>
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
+  import { untrack } from 'svelte';
   import { askText } from '../lib/confirm.svelte.js';
   import { qty } from '../lib/format.js';
   import { route, go, replaceHash } from '../lib/router.svelte.js';
@@ -13,6 +14,8 @@
   import Photo from '../components/Photo.svelte';
   import PartPopup from '../components/PartPopup.svelte';
   import FormDialog from '../components/FormDialog.svelte';
+  import DigikeySearch from '../components/DigikeySearch.svelte';
+  import { loadShops, digikeyReady } from '../lib/shops.svelte.js';
 
   let tree = $state([]);
   let typ = $state(null);
@@ -24,6 +27,26 @@
   /** name proposed for a new part (#/parts?new=<name>, e.g. from code reading) */
   let newName = $state('');
   let timer;
+  // the new-part dialog: its start values and, with DigiKey, the product taken over
+  let newValues = $state({});
+  let newInputs = $state.raw({});
+  let dkOn = $state(false);
+  let dkProduct = $state(null);
+  let dkOpts = $state({ create_variant: true, datasheet: true, photo: true, create_manufacturer: false });
+  function openNew(name = '') {
+    newValues = { tree_typ_id: typ, bezeichnung: name || undefined };
+    newInputs = { ...newValues };
+    dkOn = false;
+    dkProduct = null;
+    newOpen = true;
+  }
+  $effect(() => { loadShops(); });
+  // a DigiKey hit fills name and description (nothing is saved before "Speichern")
+  function dkPick(p) {
+    dkProduct = p;
+    const desc = [p.description, p.detailed_description].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join('\n');
+    newValues = { ...newInputs, bezeichnung: p.mpn, beschreibung: desc || newInputs.beschreibung };
+  }
 
   const selected = $derived(route.id ? Number(route.id) : null);
 
@@ -36,7 +59,7 @@
     // #/parts?new=<name> opens "new part" with the name filled in (nothing is saved yet)
     if (route.query.new) {
       newName = String(route.query.new).slice(0, 200);
-      newOpen = true;
+      untrack(() => openNew(newName));
       replaceHash('#/parts');
     }
   });
@@ -75,12 +98,22 @@
     } catch (e) { fail(e); return null; }
   }
   async function createPart(v) {
+    let r;
     try {
-      const r = await api.post('/parts', v);
+      r = await api.post('/parts', v);
       toast(t('parts.created'));
-      await load();
-      go('parts', r.id);
     } catch (e) { fail(e); throw e; }
+    // the part exists: what DigiKey brings is added, failures are only reported
+    const o = dkProduct ? dkOpts : null;
+    if (o && (o.create_variant || o.datasheet || o.photo)) {
+      try {
+        const a = await api.post('/shops/digikey/adopt', { part_id: r.id, order_no: dkProduct.suggestion?.order_no ?? dkProduct.mpn, ...o });
+        toast(t('shops.adopted'));
+        if (a.warnings?.length) fail(new Error(a.warnings.join('\n')));
+      } catch (e) { fail(e); }
+    }
+    await load();
+    go('parts', r.id);
   }
 </script>
 
@@ -95,7 +128,7 @@
       <input type="search" class="grow" bind:value={q} oninput={onQ} placeholder={t('common.filter')} aria-label={t('common.filter')} />
       <label class="row small"><input type="checkbox" bind:checked={inStock} />{t('parts.in_stock_only')}</label>
       <label class="row small"><input type="checkbox" bind:checked={belowMin} />{t('parts.below_min_only')}</label>
-      <button class="btn primary" onclick={() => { newName = ''; newOpen = true; }}>{t('parts.new')}</button>
+      <button class="btn primary" onclick={() => { newName = ''; openNew(); }}>{t('parts.new')}</button>
     </div>
     <div class="scroll">
       {#if page.rows.length}
@@ -127,7 +160,9 @@
 <FormDialog
   bind:open={newOpen}
   title={t('parts.new')}
-  values={{ tree_typ_id: typ, bezeichnung: newName || undefined }}
+  values={newValues}
+  oninput={(v) => (newInputs = v)}
+  extra={digikeyReady() ? dkExtra : null}
   fields={[
     { key: 'bezeichnung', label: t('common.name'), required: true, wide: true },
     { key: 'tree_typ_id', label: t('parts.type'), type: 'select', options: lookups.types, numeric: true, required: true, always: true, wide: true, add: newType, addLabel: t('types.new') },
@@ -137,7 +172,28 @@
   onsave={createPart}
 />
 
+{#snippet dkExtra()}
+  <div class="dk">
+    {#if !dkOn}
+      <button class="btn small" type="button" onclick={() => (dkOn = true)} title={t('shops.limit_hint')}>{t('shops.from_digikey')}</button>
+    {:else}
+      <DigikeySearch query={newInputs.bezeichnung ?? ''} onpick={dkPick} picked={dkProduct?.mpn} pickLabel={t('shops.take')} />
+      {#if dkProduct}
+        <p class="small">{t('shops.taken', { mpn: dkProduct.mpn, manufacturer: dkProduct.manufacturer ?? '–' })}</p>
+        <div class="dkopts">
+          <label class="row small"><input type="checkbox" bind:checked={dkOpts.create_variant} />{t('shops.opt_variant')}</label>
+          <label class="row small"><input type="checkbox" bind:checked={dkOpts.create_manufacturer} disabled={!dkOpts.create_variant} />{t('shops.opt_manufacturer')}</label>
+          <label class="row small"><input type="checkbox" bind:checked={dkOpts.datasheet} disabled={!dkProduct.datasheet_url} />{t('shops.opt_datasheet')}</label>
+          <label class="row small"><input type="checkbox" bind:checked={dkOpts.photo} disabled={!dkProduct.photo_url} />{t('shops.opt_photo')}</label>
+        </div>
+      {/if}
+    {/if}
+  </div>
+{/snippet}
+
 <style>
+  .dk { display: grid; gap: var(--s2); border-top: 1px solid var(--line); padding-top: var(--s2); }
+  .dkopts { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); }
   .layout { display: grid; grid-template-columns: 240px minmax(360px, 1fr); height: 100%; min-height: 0; }
   .types { padding: var(--s3) var(--s2); border-right: 1px solid var(--line); background: var(--silk); }
   .all { width: 100%; text-align: left; border: 0; background: none; padding: 4px var(--s2) 4px 22px; border-radius: var(--r-s); cursor: pointer; }

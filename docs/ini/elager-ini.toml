@@ -427,14 +427,14 @@ One section per AI server: with an OpenAI-compatible API (e.g. LM Studio, Ollama
 [[section]]
 name = "Mouser"
 file = "elager.ini"
-text_de = "Zugangsdaten der Mouser Search API. Wie alle Distributor-Abschnitte für die geplanten Distributor-Schnittstellen (Preise, Bestand, Bestellnummern; `docs/LIEFERANTEN-APIS.md` in den Quellen): Die Einstellungsseite speichert sie, diese Version von ElagER wertet sie noch nicht aus."
+text_de = "Zugangsdaten der Mouser Search API. Wie die übrigen Distributor-Abschnitte (außer `[DigiKey]`) für die geplanten Distributor-Schnittstellen (Preise, Bestand, Bestellnummern; `docs/LIEFERANTEN-APIS.md` in den Quellen): Die Einstellungsseite speichert sie, diese Version von ElagER wertet sie noch nicht aus."
 text_en = "Credentials of the Mouser Search API. Like all distributor sections, for the planned distributor interfaces (prices, stock, order numbers; `docs/LIEFERANTEN-APIS.md` in the sources): the settings page stores them, this version of ElagER does not use them yet."
 
 [[section]]
 name = "DigiKey"
 file = "elager.ini"
-text_de = "Zugangsdaten einer DigiKey-App (Product Information v4); gespeichert, noch nicht ausgewertet."
-text_en = "Credentials of a DigiKey app (Product Information v4); stored, not used yet."
+text_de = "DigiKey-Schnittstelle (Product Information API v4): Suche, Preise und Bestand für Lieferantenangebote, Daten und Datenblatt bei der Neuanlage, MCP-Werkzeug `supplier_lookup`, Abgleich der Angebote. Alle Schlüssel gelten ohne Neustart. Einrichtung im Handbuch [Händler-Schnittstellen](haendler.md)."
+text_en = "DigiKey interface (Product Information API v4): search, prices and stock for supplier offers, data and datasheet of a new part, MCP tool `supplier_lookup`, refresh of the offers. All keys apply without a restart. Setup in the handbook chapter [Händler-Schnittstellen](haendler.md)."
 
 [[section]]
 name = "Farnell"
@@ -1629,13 +1629,13 @@ type = "text"
 default = ""
 values_de = "Client-ID der App"
 values_en = "client id of the app"
-reader = "none"
-reload = "unused"
-code = ["src/settings.rs"]
-see_also = ["DigiKey:ClientSecret"]
+reader = "elager"
+reload = "live"
+env = "ELAGER_DIGIKEY_CLIENT_ID"
+see_also = ["DigiKey:ClientSecret", "page:haendler.md"]
 example = "ClientId=<Client-ID>"
-text_de = "OAuth-Client-ID einer DigiKey-App (Product Information v4)."
-text_en = "OAuth client id of a DigiKey app (Product Information v4)."
+text_de = "OAuth-Client-ID einer DigiKey-App (Production App mit dem Produkt „Product Information V4“). Ohne Client-ID und Client-Secret bleibt die DigiKey-Schnittstelle aus. Die Umgebungsvariable hat Vorrang vor der Datei."
+text_en = "OAuth client id of a DigiKey app (production app with the product \"Product Information V4\"). Without client id and client secret the DigiKey interface stays off. The environment variable wins over the file."
 
 [[key]]
 section = "DigiKey"
@@ -1644,14 +1644,14 @@ type = "text"
 default = ""
 values_de = "Client-Secret der App"
 values_en = "client secret of the app"
-reader = "none"
-reload = "unused"
-code = ["src/settings.rs"]
+reader = "elager"
+reload = "live"
+env = "ELAGER_DIGIKEY_CLIENT_SECRET"
 secret = true
 see_also = ["DigiKey:ClientId"]
 example = "ClientSecret=<Secret>"
-text_de = "OAuth-Client-Secret zu [[DigiKey:ClientId]]."
-text_en = "OAuth client secret for [[DigiKey:ClientId]]."
+text_de = "OAuth-Client-Secret zu [[DigiKey:ClientId]]. ElagER schickt es nur an den Anmeldeendpunkt von DigiKey, zeigt es nie an und schreibt es in kein Protokoll. Die Umgebungsvariable hat Vorrang vor der Datei."
+text_en = "OAuth client secret for [[DigiKey:ClientId]]. ElagER sends it only to DigiKey's token endpoint, never shows it and never logs it. The environment variable wins over the file."
 
 [[key]]
 section = "DigiKey"
@@ -1660,12 +1660,64 @@ type = "switch"
 default = "0"
 values_de = "`0` oder `1`"
 values_en = "`0` or `1`"
-reader = "none"
-reload = "unused"
-code = ["src/settings.rs"]
+reader = "elager"
+reload = "live"
 example = "Sandbox=1"
-text_de = "Die Sandbox von DigiKey statt der Produktiv-API verwenden."
-text_en = "Use DigiKey's sandbox instead of the production API."
+text_de = "Die Sandbox von DigiKey (`sandbox-api.digikey.com`) statt der Produktiv-API (`api.digikey.com`) verwenden. Die Sandbox liefert Antworten im richtigen Aufbau, aber nicht unbedingt passende Daten; sie braucht eine eigene Sandbox-App."
+text_en = "Use DigiKey's sandbox (`sandbox-api.digikey.com`) instead of the production API (`api.digikey.com`). The sandbox answers in the right structure but not necessarily with matching data; it needs a sandbox app of its own."
+
+[[key]]
+section = "DigiKey"
+key = "Tageslimit"
+type = "number"
+default = "1000"
+values_de = "Anzahl Abfragen je Tag, `0` bis `100000`"
+values_en = "calls per day, `0` to `100000`"
+reader = "elager"
+reload = "live"
+example = "Tageslimit=800"
+text_de = "So viele Abfragen (Suche, Produktdetails) erlaubt sich ElagER je Tag bei DigiKey; DigiKey selbst erlaubt 1000 am Tag und 120 je Minute. ElagER zählt seine Abfragen, liest den Rest aus der Antwort (`X-RateLimit-Remaining`), wartet bei einem kurzen `Retry-After` einmal und stoppt bis zur genannten Zeit, wenn das Tageslimit erreicht ist. Antworten bleiben 24 Stunden gespeichert und kosten dann keine Abfrage. Der Zähler beginnt mit jedem Tag und nach einem Neustart neu."
+text_en = "This many calls (search, product details) ElagER allows itself per day at DigiKey; DigiKey itself allows 1000 a day and 120 a minute. ElagER counts its calls, reads the rest from the answer (`X-RateLimit-Remaining`), waits once for a short `Retry-After` and stops until the time given when the daily limit is reached. Answers are kept for 24 hours and then cost no call. The counter starts anew each day and after a restart."
+
+[[key]]
+section = "DigiKey"
+key = "Abgleich"
+type = "switch"
+default = "0"
+values_de = "`0` oder `1`"
+values_en = "`0` or `1`"
+reader = "elager"
+reload = "live"
+see_also = ["DigiKey:AbgleichStunde", "DigiKey:AbgleichMax"]
+example = "Abgleich=1"
+text_de = "Nächtlicher Abgleich der DigiKey-Angebote (Lieferantenangebote mit der Adresse „DigiKey“): Preis und Datum der letzten Webabfrage (`WDatum`) neu, eine Abfrage je Bestellnummer. Läuft nur im Server mit der Oberfläche und nicht mit `--readonly`."
+text_en = "Nightly refresh of the DigiKey offers (supplier offers with the address \"DigiKey\"): new price and date of the last web query (`WDatum`), one call per order number. Runs only in the server with the GUI and not with `--readonly`."
+
+[[key]]
+section = "DigiKey"
+key = "AbgleichStunde"
+type = "number"
+default = "3"
+values_de = "Stunde `0` bis `23` (Ortszeit)"
+values_en = "hour `0` to `23` (local time)"
+reader = "elager"
+reload = "live"
+example = "AbgleichStunde=2"
+text_de = "Stunde, in der der nächtliche Abgleich ([[DigiKey:Abgleich]]) einmal am Tag läuft."
+text_en = "Hour in which the nightly refresh ([[DigiKey:Abgleich]]) runs once a day."
+
+[[key]]
+section = "DigiKey"
+key = "AbgleichMax"
+type = "number"
+default = "200"
+values_de = "Anzahl Abfragen, `0` bis `100000`"
+values_en = "number of calls, `0` to `100000`"
+reader = "elager"
+reload = "live"
+example = "AbgleichMax=300"
+text_de = "Höchstens so viele Abfragen macht ein Abgleich aller DigiKey-Angebote (nachts oder mit „Alle DigiKey-Angebote abgleichen“); der Rest folgt beim nächsten Mal. Er hört auch auf, wenn [[DigiKey:Tageslimit]] oder das Tageslimit von DigiKey erreicht ist."
+text_en = "At most this many calls are made by a refresh of all DigiKey offers (nightly or with \"Alle DigiKey-Angebote abgleichen\"); the rest follows next time. It also stops when [[DigiKey:Tageslimit]] or DigiKey's daily limit is reached."
 
 [[key]]
 section = "Farnell"

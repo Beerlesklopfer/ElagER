@@ -126,6 +126,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "set_project_photo", description: "Make a picture the project picture (projekt.Foto_ID), as the GUI's \"Als Projektbild verwenden\" in the 3D view: data = the image as base64 (PNG or JPEG, also GIF/BMP, max. 10 MiB, optionally as data: URL). An older version row of a project stands for its project (the picture goes to the current project); frozen projects take it too (a picture is not content of the version). The previous project picture is kept as a further picture of the project. Returns project_id, photo_id and the project's pictures.", schema: || obj(json!({"project_id": {"type": "integer"}, "data": {"type": "string", "description": "base64, optionally as data: URL"}, "name": {"type": "string", "description": "caption"}}), &["project_id", "data"]), read_only: false, destructive: false },
         Tool { name: "set_photo", description: "Make a picture the main picture of a row (photo_id from add_photo or list_photos; a picture of another entry is copied, pictures are never shared); photo_id null removes the main picture (the picture itself stays).", schema: || obj(json!({"kind": {"type": "string", "enum": photo_kinds()}, "id": {"type": "integer"}, "photo_id": {"type": ["integer", "null"]}}), &["kind", "id", "photo_id"]), read_only: false, destructive: false },
         Tool { name: "delete_photo", description: "Delete a picture; rows that use it as main picture lose it.", schema: || obj(json!({"photo_id": {"type": "integer"}}), &["photo_id"]), read_only: false, destructive: true },
+        Tool { name: "supplier_lookup", description: "Look a part up at a distributor (read only; shop: \"digikey\", needs [DigiKey] ClientId/ClientSecret in ElagER's settings). query: keyword search (manufacturer part number, description), up to limit products (1–50, default 10); part_no: details of one DigiKey product number (best) or manufacturer part number. Answers manufacturer, mpn, description, package, smd, category, datasheet_url, photo_url, product_url, stock at the shop, and per packaging (variations) the DigiKey order number, minimum quantity, stock and price breaks (qty, unit_price per piece, net without VAT, currency EUR, digikey.de); suggestion = proposed order number, break and pack size for a supplier offer (SMD R/C/L: break 100, pack 100). DigiKey allows about 1000 calls a day (ElagER counts them, [DigiKey] Tageslimit) and 120 a minute: ask once, not in loops; answers are cached 24 h. Writes stay with the other tools: add_supplier_offer (unit_price = price per pack = unit_price × pack_size, from_quantity = break in packs), create_part/create_variant, add_datasheet (url).", schema: || obj(json!({"shop": {"type": "string", "enum": ["digikey"], "default": "digikey"}, "query": {"type": "string"}, "part_no": {"type": "string"}, "limit": {"type": "integer", "default": 10}}), &[]), read_only: true, destructive: false },
         Tool { name: "add_supplier_offer", description: "Add a supplier offer (order number, unit price per pack, pack size, price break quantity, note) to a variant. Marketplaces (AliExpress, eBay …): the marketplace is the supplier (create_address), the shop name and product URL go into note.", schema: || obj(json!({"variant_id": {"type": "integer"}, "supplier_id": {"type": "integer"}, "order_no": {"type": "string"}, "unit_price": {"type": "number"}, "pack_size": {"type": "number"}, "from_quantity": {"type": "number"}, "note": {"type": "string", "description": "free text (EleLa Bemerkung), e.g. marketplace shop name and product URL"}}), &["variant_id", "supplier_id"]), read_only: false, destructive: false },
         Tool { name: "update_supplier_offer", description: "Change a supplier offer by id (offer ids: get_part lieferanten). Only the given fields change; null or '' clears order_no or note. Open order lines keep their copy of number and price: refresh them with update_order supplier_offer_id.", schema: || obj(json!({"offer_id": {"type": "integer"}, "order_no": {"type": ["string", "null"]}, "unit_price": {"type": "number", "description": "price per pack"}, "pack_size": {"type": "number"}, "from_quantity": {"type": "number", "description": "price break: from this many packs"}, "note": {"type": ["string", "null"], "description": "free text (EleLa Bemerkung), e.g. shop and URL"}}), &["offer_id"]), read_only: false, destructive: false },
         Tool { name: "delete_storage_place", description: "Delete an empty storage place (stock entry) by bauteilkiste_id. Refused while it holds or reserves stock (book it out or transfer_stock first) or while an open order line will be stored there. Journal rows stay, their link to the place is cleared. Ask the user before calling.", schema: || obj(json!({"bauteilkiste_id": {"type": "integer"}}), &["bauteilkiste_id"]), read_only: false, destructive: true },
@@ -1287,6 +1288,15 @@ pub async fn call_readonly(st: &Shared, name: &str, args: &J) -> Result<J> {
     Ok(v)
 }
 
+/// Tests elsewhere: calls a tool through JSON-RPC like a client; returns (isError, parsed or raw text).
+#[cfg(test)]
+pub(crate) async fn call_for_test(st: &Shared, name: &str, args: J) -> (bool, J) {
+    let r = handle(st, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}})).await.unwrap();
+    let res = &r["result"];
+    let text = res["content"][0]["text"].as_str().unwrap().to_string();
+    (res["isError"].as_bool().unwrap(), serde_json::from_str(&text).unwrap_or(J::String(text)))
+}
+
 async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> {
     let tool = tools().into_iter().find(|t| t.name == name).ok_or_else(|| anyhow!("Unbekanntes Werkzeug: {name}"))?;
     if !tool.read_only && sess.readonly(st) {
@@ -1923,6 +1933,20 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             let id = need_i(a, "photo_id")?;
             domain::photos::delete(db, &actor, id).await?;
             json!({"deleted": id})
+        }
+        "supplier_lookup" => {
+            let shop = arg_s(a, "shop").unwrap_or_else(|| "digikey".into());
+            crate::shops::shop_name(&shop)?;
+            let ini = crate::settings::ElagerIni::load(st.elager_ini.clone())?;
+            let client = crate::shops::digikey::Client::new(crate::shops::digikey::require(&ini)?);
+            match (arg_s(a, "part_no").filter(|s| !s.trim().is_empty()), arg_s(a, "query").filter(|s| !s.trim().is_empty())) {
+                (Some(nr), _) => json!({"product": client.details(&nr, false).await?}),
+                (None, Some(q)) => {
+                    let limit = arg_i(a, "limit").unwrap_or(10).clamp(1, crate::shops::digikey::MAX_LIMIT as i64) as usize;
+                    serde_json::to_value(client.search(&q, limit, false).await?)?
+                }
+                (None, None) => return Err(domain::invalid("query oder part_no angeben")),
+            }
         }
         "add_supplier_offer" => {
             let vid = need_i(a, "variant_id")?;

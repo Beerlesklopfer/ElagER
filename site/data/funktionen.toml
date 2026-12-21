@@ -13,9 +13,9 @@ text_en = "ElagER works directly on an existing EleLa database – SQLite, Postg
 
 [[eintrag]]
 titel = "KI-Schnittstelle (MCP)"
-text = "Über das Model Context Protocol sucht, prüft, bucht und bestellt eine KI mit 238 Werkzeugen – über HTTP, WebSocket oder lokal über stdin/stdout, etwa für Claude Code. Jede Änderung der KI steht unter eigenem Benutzernamen im Protokoll; auf Wunsch darf die KI nur lesen."
+text = "Über das Model Context Protocol sucht, prüft, bucht und bestellt eine KI mit 239 Werkzeugen – über HTTP, WebSocket oder lokal über stdin/stdout, etwa für Claude Code. Jede Änderung der KI steht unter eigenem Benutzernamen im Protokoll; auf Wunsch darf die KI nur lesen."
 titel_en = "AI interface (MCP)"
-text_en = "Through the Model Context Protocol an AI searches, checks, books and orders with 238 tools – over HTTP, WebSocket or locally over stdin/stdout, for example for Claude Code. Every change made by the AI is logged under its own user name; if you want, the AI may only read."
+text_en = "Through the Model Context Protocol an AI searches, checks, books and orders with 239 tools – over HTTP, WebSocket or locally over stdin/stdout, for example for Claude Code. Every change made by the AI is logged under its own user name; if you want, the AI may only read."
 
 [[eintrag]]
 titel = "Kamera und KI-Chat"

@@ -9,7 +9,7 @@
     "build": "node scripts/build-scanread.mjs && vite build",
     "build:wasm": "node scripts/build-scanread.mjs",
     "test:wasm": "node --test scripts/scanread.test.mjs",
-    "test": "node --test src/lib/stockinput.test.js src/lib/fachraster.test.js src/lib/headedit.test.js src/lib/labels.test.js src/lib/projectWiki.test.js src/lib/wikiMarkdown.test.js src/lib/kicadlink.test.js src/lib/company.test.js src/lib/sales.test.js src/lib/purchase.test.js src/lib/mail.test.js src/lib/incoming.test.js src/lib/goodsin.test.js src/lib/wenr.test.js src/lib/inputhistory.test.js src/lib/chart.test.js src/lib/branchgraph.test.js src/lib/disposal.test.js src/lib/camerasel.test.js src/lib/aichoice.test.js src/lib/runeshadow.test.js src/lib/storein.test.js && npm run test:ui",
+    "test": "node --test src/lib/stockinput.test.js src/lib/fachraster.test.js src/lib/headedit.test.js src/lib/labels.test.js src/lib/projectWiki.test.js src/lib/wikiMarkdown.test.js src/lib/kicadlink.test.js src/lib/company.test.js src/lib/sales.test.js src/lib/purchase.test.js src/lib/mail.test.js src/lib/incoming.test.js src/lib/goodsin.test.js src/lib/wenr.test.js src/lib/inputhistory.test.js src/lib/chart.test.js src/lib/branchgraph.test.js src/lib/disposal.test.js src/lib/camerasel.test.js src/lib/aichoice.test.js src/lib/runeshadow.test.js src/lib/storein.test.js src/lib/shops.test.js && npm run test:ui",
     "test:ui": "node --import ./scripts/dom-test-setup.mjs --test src/components/test/aisettings.test.js src/components/test/settings.test.js src/components/test/aichat.test.js src/components/test/changes.test.js"
   },
   "devDependencies": {

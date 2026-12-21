@@ -644,6 +644,11 @@ pub const ELAGER: &[Param] = &[
     pe("DigiKey", "ClientId", TEXT, ""),
     pe("DigiKey", "ClientSecret", SECRET, ""),
     pe("DigiKey", "Sandbox", BOOL, "0"),
+    // calls per day ElagER allows itself, nightly refresh of the offers (crate::shops::digikey)
+    pe("DigiKey", "Tageslimit", Kind::Int { min: 0, max: 100_000 }, "1000"),
+    pe("DigiKey", "Abgleich", BOOL, "0"),
+    pe("DigiKey", "AbgleichStunde", Kind::Int { min: 0, max: 23 }, "3"),
+    pe("DigiKey", "AbgleichMax", Kind::Int { min: 0, max: 100_000 }, "200"),
     pe("Farnell", "ApiKey", SECRET, ""),
     pe("Farnell", "Store", TEXT, "de.farnell.com"),
     pe("TME", "Token", SECRET, ""),

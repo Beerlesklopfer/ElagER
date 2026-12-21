@@ -90,6 +90,10 @@ impl IntoResponse for ApiError {
         if let Some(c) = e.downcast_ref::<crate::aichat::store::ConversationChanged>() {
             return (StatusCode::CONFLICT, Json(json!({ "error": format!("{e:#}"), "code": "conversation_changed", "updated": c.updated }))).into_response();
         }
+        // the shop's supplier address is missing: the GUI asks before creating it
+        if e.downcast_ref::<crate::shops::apply::SupplierMissing>().is_some() {
+            return (StatusCode::CONFLICT, Json(json!({ "error": format!("{e:#}"), "code": "supplier_missing" }))).into_response();
+        }
         if let Some(f) = e.downcast_ref::<domain::projecttrash::NeedsForce>() {
             return (StatusCode::CONFLICT, Json(json!({ "error": format!("{e:#}"), "code": "needs_force", "revisions": f.revisions, "firmware": f.firmware }))).into_response();
         }
@@ -417,6 +421,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
             ["mail", ..] => Some(Mail),
             // the server asks the search engine: for those who maintain parts
             ["datasheets", "search"] => Some(Teile),
+            // supplier interfaces: status and counters of the shop access
+            ["shops", _, "status"] => Some(Einstellungen),
             ["users", ..] | ["roles", ..] => Some(Benutzer),
             _ => None,
         });
@@ -461,6 +467,10 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         // order confirmations: fetch from the mailbox, assign, apply, reject
         ["order-confirmations", ..] => Some(Bestellungen),
         ["suppliers"] | ["suppliers", _] => Some(Bestellungen),
+        // supplier interfaces: offers from the shop and their refresh; data of a new part; connection test
+        ["shops", _, "offer"] | ["shops", _, "refresh"] => Some(Bestellungen),
+        ["shops", _, "adopt"] => Some(Teile),
+        ["shops", _, "test"] => Some(Einstellungen),
         ["boxes", "kinds", _, "offers"] | ["boxes", "kinds", "offers", _] => Some(Bestellungen),
         ["projects", _, "order-missing"] => Some(Bestellungen),
         // kitting moves stock into the kitting box
@@ -903,6 +913,8 @@ pub fn router(state: Shared) -> Router {
         .route("/roles/{id}", put(roles_update).delete(roles_delete))
         // the mail app (crate::mailapp), right `mail`
         .merge(crate::mailapp::api::routes())
+        // supplier interfaces (crate::shops): DigiKey
+        .merge(crate::shops::http::routes())
         // Unknown API paths answer as JSON, not with the GUI page.
         .fallback(|| async {
             (axum::http::StatusCode::NOT_FOUND, Json(json!({"error": "Unbekannter API-Pfad"})))
