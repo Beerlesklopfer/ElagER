@@ -11,6 +11,11 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 - **Tests:** Erster Komponententest der Oberfläche (`npm run test:ui`, Teil von `npm test`): `AiSettings` wird in jsdom eingehängt und prüft Hinzufügen, Wechsel auf Anthropic und erneute Lieferung derselben Datei. Neue Entwicklungsabhängigkeit `jsdom` (nur für Tests, MIT).
 - **Review:** Das Muster (Zustand im Effekt schreiben und wieder lesen) stammt aus 0ebeecb (Belege per KI lesen); andere Effekte der Einstellungen und der App-Hülle haben es nicht. Neu: Rauchtest, der die ganze Einstellungsseite mit jedem Reiter einhängt und auf `effect_update_depth_exceeded` prüft. Testumgebung: die Bedingung `browser` gilt nur noch für den eigenen Code, Svelte und esm-env statt global (sonst bekam jsdom den Browser-Platzhalter von `ws` und WebSocket schlug fehl), und alle Fenster-Globale von jsdom (u. a. `history`, `customElements`) stehen bereit – ohne sie ließ sich die Einstellungsseite nicht einhängen.
 
+### 2026-12-21 – Bestellungen öffnen wieder (`fix/bestellungen-absturz`)
+
+- **Bestellungen** öffnete sich seit dem FiBu-Nachzug nicht mehr: Die vorige Ansicht blieb stehen, die Konsole meldete `ReferenceError: Cannot access '…' before initialization`. Ursache war eine Hilfsfunktion namens `derived` in der Bestellansicht – Svelte las dadurch jedes `$derived(…)` der Ansicht als Store-Abo dieser noch nicht angelegten Funktion. Die Funktion heißt jetzt `inferredState`.
+- Neuer Frontend-Test (`runeshadow.test.js`): Jede Komponente und jedes Rune-Modul wird übersetzt; ein Name, der eine Rune verdeckt (`state`, `derived`, `effect`, `props`, `bindable`, `inspect`, `host`), lässt den Test scheitern.
+
 ### 2026-12-21 – Eingefrorene Projekte umbenennen (`feat/projekt-name-eingefroren`)
 
 - **Name, Untertitel und Beschreibung** eines als Version eingefrorenen Projekts lassen sich ändern: Knopf **Umbenennen** in der Projektansicht (neben dem gesperrten „Bearbeiten“), über die API `PUT /api/projects/<ID>` mit nur `bezeichnung`, `info`, `beschreibung`. Wie Verschieben und Lagerort gilt das als Organisation, nicht als Inhalt der Version.
