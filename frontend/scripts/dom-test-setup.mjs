@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Component tests: a browser document (jsdom) as globals and the Svelte compiler as
 // module hook. Run with: node --conditions=browser --import ./scripts/dom-test-setup.mjs
-import { register } from 'node:module';
+import * as module from 'node:module';
+import { load } from './svelte-test-loader.mjs';
 import { JSDOM } from 'jsdom';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/#/settings?tab=ai&part=chat' });
@@ -21,4 +22,6 @@ for (const k of Object.getOwnPropertyNames(win)) {
 globalThis.requestAnimationFrame ??= (f) => setTimeout(() => f(Date.now()), 0);
 globalThis.cancelAnimationFrame ??= (id) => clearTimeout(id);
 
-register(new URL('./svelte-test-loader.mjs', import.meta.url));
+// registerHooks where there is one (module.register is deprecated from Node 24)
+if (module.registerHooks) module.registerHooks({ load });
+else module.register(new URL('./svelte-test-loader.mjs', import.meta.url));

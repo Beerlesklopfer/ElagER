@@ -26,7 +26,8 @@ const fileOf = (fingerprint, extra = []) => ({
 function setup(file) {
   const errors = [];
   const logged = console.error;
-  console.error = (...a) => errors.push(a.map(String).join(' '));
+  // Node's own warnings (deprecations) are not errors of the component
+  console.error = (...a) => { const m = a.map(String).join(' '); if (!/^\(node:\d+\)/.test(m)) errors.push(m); };
   document.body.innerHTML = '';
   const props = aiProps(file);
   let app;
