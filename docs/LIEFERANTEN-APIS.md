@@ -1,6 +1,6 @@
 # ElagER – Programmierschnittstellen der Distributoren
 
-Stand: 2026-12-03 (recherchiert, noch nicht implementiert)
+Stand: 2026-12-21 (recherchiert; DigiKey umgesetzt, die übrigen noch nicht)
 
 Grundlage für die geplante Anbindung: Preise, Lagerbestand und Bestellnummern
 direkt beim Distributor abfragen, Datenblatt-Links übernehmen, Warenkörbe für
@@ -10,9 +10,9 @@ angelegt (`Lieferant = 1`).
 **Schlüssel sind Geheimnisse.** Sie gehören weder in die Datenbank noch ins
 Repository, sondern in die `ElageR.ini` des Benutzers (Einstellungen →
 ElageR.ini, Abschnitte `[Mouser]`, `[DigiKey]`, `[Farnell]`, `[TME]`, `[LCSC]`;
-nur für den Eigentümer lesbar). Gelesen werden sie erst mit der Anbindung;
-die Umgebungsvariablen in der Tabelle sind dafür vorgesehen und sollen dann
-Vorrang vor der ElageR.ini haben (noch nicht umgesetzt). Abfragen über die KI-Schnittstelle (MCP) dürfen die Schlüssel nie
+nur für den Eigentümer lesbar). Gelesen werden sie erst mit der Anbindung
+(bisher nur DigiKey); die Umgebungsvariablen in der Tabelle haben dann
+Vorrang vor der ElageR.ini (umgesetzt für DigiKey). Abfragen über die KI-Schnittstelle (MCP) dürfen die Schlüssel nie
 zurückgeben.
 
 Mit „ungeprüft“ markierte Angaben stammen aus Sekundärquellen und müssen bei
@@ -46,21 +46,52 @@ der Implementierung gegen die offizielle Dokumentation geprüft werden.
 
 ## DigiKey
 
-- Portal: <https://developer.digikey.com/>, Ablauf:
-  <https://developer.digikey.com/documentation/oauth-20-2-legged-flow>,
-  API: <https://developer.digikey.com/products/product-information-v4>
-- Zugang: Konto im Developer-Portal, „Organization“ und „Production App“
-  anlegen, Produkt „Product Information V4“ abonnieren → Client-ID und
-  Client-Secret. Für Tests gibt es eine Sandbox (`sandbox-api.digikey.com`).
-- Token: `POST https://api.digikey.com/v1/oauth2/token`
-  mit `client_id`, `client_secret`, `grant_type=client_credentials`
-  (form-encoded); das Token läuft nach kurzer Zeit ab und wird neu geholt.
-- Aufrufe: Header `Authorization: Bearer <token>`, `X-DIGIKEY-Client-Id`,
-  optional `X-DIGIKEY-Locale-Site: DE`, `X-DIGIKEY-Locale-Currency: EUR`
-  - `POST /products/v4/search/keyword` – Stichwortsuche (Verb ungeprüft)
-  - `GET /products/v4/search/{productNumber}/productdetails` – Details zu
-    einer DigiKey- oder Herstellernummer (ungeprüft)
-- Antwort u. a. Preisstaffeln je Verpackung, Lagerbestand, Datenblatt-URL.
+**Umgesetzt** in `src/shops/digikey.rs` (Rahmen für alle Händler:
+`src/shops/mod.rs`, Handbuch „Händler-Schnittstellen – DigiKey“). Geprüft
+gegen die öffentliche Dokumentation am 2026-12-21:
+
+- Portal: <https://developer.digikey.com/>; Ablauf und Grenzen:
+  <https://developer.digikey.com/documentation>; Schnittstellenbeschreibung
+  (OpenAPI 2.0) der Product Information v4:
+  <https://developer.digikey.com/node/2357/oas-download>
+- Zugang: Konto im Developer-Portal, „Organization“ anlegen, dort
+  „Production Apps“ → „Create Production App“ → „Add production app“
+  (<https://developer.digikey.com/tutorials-and-resources/organization-and-production>);
+  ein Klick auf den Namen der App zeigt Client-ID und Client-Secret.
+  Sandbox: `sandbox-api.digikey.com` (Daten passen laut FAQ nicht immer zur
+  Anfrage).
+- Token (2-legged): `POST https://api.digikey.com/v1/oauth2/token`,
+  form-encoded `client_id`, `client_secret`, `grant_type=client_credentials`;
+  Antwort `access_token`, `expires_in` (Beispiel 599), `token_type`. Gültig
+  etwa 10 Minuten; ElagER hält es bis kurz vor Ablauf und holt es nach einem
+  401 einmal neu.
+- Aufrufe (Basis `/products/v4`): Header `Authorization: Bearer <token>`,
+  `X-DIGIKEY-Client-Id` (Pflicht), `X-DIGIKEY-Locale-Site: DE`,
+  `X-DIGIKEY-Locale-Language: de`, `X-DIGIKEY-Locale-Currency: EUR`
+  - `POST /products/v4/search/keyword` – Body `{"Keywords": "…" (≤ 250
+    Zeichen), "Limit": 1–50, "Offset": 0}`; Antwort `Products`,
+    `ProductsCount`, `ExactMatches`, `SearchLocaleUsed`. Nur
+    `StandardPricing`.
+  - `GET /products/v4/search/{productNumber}/productdetails` – Antwort
+    `{"Product": …, "SearchLocaleUsed": …}`; am besten mit einer
+    DigiKey-Nummer.
+- Produkt: `ManufacturerProductNumber`, `Manufacturer.Name`,
+  `Description.ProductDescription`/`DetailedDescription`, `DatasheetUrl`,
+  `PhotoUrl`, `ProductUrl`, `QuantityAvailable`, `ProductStatus.Status`,
+  `Parameters[]` (`ParameterText`, `ValueText`), `Category`,
+  `ProductVariations[]` mit `DigiKeyProductNumber`, `PackageType.Name`,
+  `StandardPricing[]` (`BreakQuantity`, `UnitPrice`, `TotalPrice`),
+  `MinimumOrderQuantity`, `StandardPackage`, `MarketPlace`.
+- Grenzen der Product Information API: 120 Aufrufe je Minute, 1000 je Tag;
+  Header `X-RateLimit-Limit/-Remaining/-Reset`, `X-BurstLimit-*`,
+  `Retry-After`; 429 mit `ErrorMessage` „BurstLimit exceeded“ bzw. „Daily
+  Ratelimit exceeded“.
+- Preise auf digikey.de sind netto: „Die Mehrwertsteuer ist nicht im Preis
+  der Komponenten enthalten.“
+  (<https://www.digikey.de/de/help-support/payment-and-pricing/vat-calculation>)
+- Nicht aus der Dokumentation belegt: die Kennungen der Parameter (ElagER
+  liest Gehäuse und Bauform am Parameternamen) und ob die App eine
+  Callback-Adresse braucht (für 2-legged nicht genutzt).
 
 ## Farnell (element14)
 

@@ -19,6 +19,7 @@
   import DocLink from '../components/DocLink.svelte';
   import Photo from '../components/Photo.svelte';
   import { shopUrl } from '../lib/shop.js';
+  import { can, loggedIn } from '../lib/auth.svelte.js';
   import PathField from '../components/PathField.svelte';
   import CadVariant from '../components/CadVariant.svelte';
   import PhotoManager from '../components/PhotoManager.svelte';
@@ -29,6 +30,8 @@
   import { rowEdits, norm } from '../lib/rowedits.svelte.js';
   import { watchChanges, partTouched } from '../lib/changes.js';
   import StaleHint from '../components/StaleHint.svelte';
+  import DigikeyOffer from '../components/DigikeyOffer.svelte';
+  import { loadShops, digikeyReady } from '../lib/shops.svelte.js';
 
   let { id, onchange, onclose = null } = $props();
   let d = $state(null);
@@ -368,6 +371,22 @@
       toast(t('common.saved')); refresh();
     } catch (e) { fail(e); throw e; }
   }
+  // DigiKey: search and take an offer over; refresh the part's DigiKey offers
+  let dkOpen = $state(false);
+  let dkBusy = $state(false);
+  $effect(() => { loadShops(); });
+  const hasDigikeyOffer = $derived(!!d?.lieferanten?.some((s) => /^digi-?\s*key/i.test((s.lieferant ?? '').trim()) && s.bestellnr));
+  async function refreshDigikey() {
+    if (dkBusy) return;
+    dkBusy = true;
+    try {
+      const r = await api.post('/shops/digikey/refresh', { part_id: id });
+      toast(t('shops.refreshed', { checked: r.checked, updated: r.updated, failed: r.failed.length }));
+      if (r.failed.length) fail(new Error(r.failed.map((f) => `${f.order_no}: ${f.error}`).join('\n')));
+      refresh();
+    } catch (e) { fail(e); }
+    dkBusy = false;
+  }
   async function deleteSupplier(s) {
     if (!(await askDelete(`${s.lieferant ?? ''} ${s.bestellnr ?? ''}`.trim()))) return;
     try { await api.del(`/suppliers/${s.id}`); toast(t('common.deleted')); refresh(); } catch (e) { fail(e); }
@@ -635,7 +654,13 @@
         {:else}
           <p class="empty">{t('part.no_suppliers')}</p>
         {/if}
-        <div><button class="btn" onclick={newSupplier}>{t('supplier.new')}</button></div>
+        <div class="row">
+          <button class="btn" onclick={newSupplier}>{t('supplier.new')}</button>
+          {#if digikeyReady() && (!loggedIn() || can('bestellungen'))}
+            <button class="btn" onclick={() => (dkOpen = true)} disabled={!d.varianten.length} title={d.varianten.length ? t('shops.limit_hint') : t('shops.need_variant')}>{t('shops.digikey_search')}</button>
+            {#if hasDigikeyOffer}<button class="btn" onclick={refreshDigikey} disabled={dkBusy} title={t('shops.limit_hint')}>{t('shops.refresh_part')}</button>{/if}
+          {/if}
+        </div>
 
       {:else if tab === 'movements'}
         {#if d.bewegungen.length}
@@ -693,6 +718,7 @@
   {#if kanbanFor}<LabelPrint bind:open={kanbanOpen} kind="kanban" owner={{ tabelle: 'bauteilvariante', id: kanbanFor }} defaults={kanbanDefaults} />{/if}
   <FormDialog bind:open={varOpen} title={varId ? t('common.edit') : t('part.new_variant')} fields={variantFields} values={varValues} onsave={saveVariant} error={varError} extra={varId && varOpen ? varPics : null} />
   {#snippet varPics()}<PhotoManager kind="variant" id={varId} label={t('photos.title')} onchange={refresh} />{/snippet}
+  {#if dkOpen}<DigikeyOffer bind:open={dkOpen} part={d} onsaved={refresh} />{/if}
   <FormDialog bind:open={supOpen} title={supId ? t('common.edit') : t('supplier.new')} fields={supplierFields} values={supValues} onsave={saveSupplier} />
   <FormDialog bind:open={placeOpen} title={t('storage.new_place')} fields={placeFields} values={placeValues} onsave={savePlace} error={placeError} />
   <FormDialog bind:open={entryOpen} title={t('storage.entry_settings')} fields={entryFields} values={entryValues} onsave={saveEntry} />

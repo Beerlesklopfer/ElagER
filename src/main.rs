@@ -49,6 +49,7 @@ mod releasefiles;
 mod tls;
 mod uihub;
 mod settings;
+mod shops;
 mod web;
 mod websearch;
 
@@ -830,6 +831,8 @@ async fn run(mut cli: Cli) -> Result<()> {
                 projectmail::spawn_poller(api::mail_ctx(&state));
                 // automatic period lock (J3), when chosen in Einstellungen → Betrieb
                 domain::periods::spawn(state.db.clone());
+                // nightly refresh of the DigiKey offers, when switched on (`[DigiKey] Abgleich`)
+                shops::digikey::spawn_nightly(state.db.clone(), state.elager_ini.clone());
             }
             let _ = state_tx.send(instance::State::Ready(state));
             if daemon::is_child() {

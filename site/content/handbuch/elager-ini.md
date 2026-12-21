@@ -75,9 +75,13 @@ Diese Seite beschreibt jeden Abschnitt und jeden Schlüssel der `elager.ini`. Di
 | `[KI <Name>]` | [`Modell<N>.Effort`](#ki-name-modell-n-effort) | Auswahl | – | elager | sofort |
 | `[KI <Name>]` | [`Modell`](#ki-name-modell) | Modellkennung | – | elager | sofort |
 | `[Mouser]` | [`ApiKey`](#mouser-apikey) | Text, geheim | – | – | – |
-| `[DigiKey]` | [`ClientId`](#digikey-clientid) | Text | – | – | – |
-| `[DigiKey]` | [`ClientSecret`](#digikey-clientsecret) | Text, geheim | – | – | – |
-| `[DigiKey]` | [`Sandbox`](#digikey-sandbox) | Schalter | `0` | – | – |
+| `[DigiKey]` | [`ClientId`](#digikey-clientid) | Text | – | elager | sofort |
+| `[DigiKey]` | [`ClientSecret`](#digikey-clientsecret) | Text, geheim | – | elager | sofort |
+| `[DigiKey]` | [`Sandbox`](#digikey-sandbox) | Schalter | `0` | elager | sofort |
+| `[DigiKey]` | [`Tageslimit`](#digikey-tageslimit) | ganze Zahl | `1000` | elager | sofort |
+| `[DigiKey]` | [`Abgleich`](#digikey-abgleich) | Schalter | `0` | elager | sofort |
+| `[DigiKey]` | [`AbgleichStunde`](#digikey-abgleichstunde) | ganze Zahl | `3` | elager | sofort |
+| `[DigiKey]` | [`AbgleichMax`](#digikey-abgleichmax) | ganze Zahl | `200` | elager | sofort |
 | `[Farnell]` | [`ApiKey`](#farnell-apikey) | Text, geheim | – | – | – |
 | `[Farnell]` | [`Store`](#farnell-store) | Text | `de.farnell.com` | – | – |
 | `[TME]` | [`Token`](#tme-token) | Text, geheim | – | – | – |
@@ -1213,7 +1217,7 @@ Modell=qwen3-vl-8b
 
 ## `[Mouser]` {#abschnitt-mouser}
 
-Zugangsdaten der Mouser Search API. Wie alle Distributor-Abschnitte für die geplanten Distributor-Schnittstellen (Preise, Bestand, Bestellnummern; `docs/LIEFERANTEN-APIS.md` in den Quellen): Die Einstellungsseite speichert sie, diese Version von ElagER wertet sie noch nicht aus.
+Zugangsdaten der Mouser Search API. Wie die übrigen Distributor-Abschnitte (außer `[DigiKey]`) für die geplanten Distributor-Schnittstellen (Preise, Bestand, Bestellnummern; `docs/LIEFERANTEN-APIS.md` in den Quellen): Die Einstellungsseite speichert sie, diese Version von ElagER wertet sie noch nicht aus.
 
 ### `ApiKey` {#mouser-apikey}
 
@@ -1233,18 +1237,19 @@ ApiKey=<Schlüssel>
 
 ## `[DigiKey]` {#abschnitt-digikey}
 
-Zugangsdaten einer DigiKey-App (Product Information v4); gespeichert, noch nicht ausgewertet.
+DigiKey-Schnittstelle (Product Information API v4): Suche, Preise und Bestand für Lieferantenangebote, Daten und Datenblatt bei der Neuanlage, MCP-Werkzeug `supplier_lookup`, Abgleich der Angebote. Alle Schlüssel gelten ohne Neustart. Einrichtung im Handbuch [Händler-Schnittstellen]({{< relref "haendler.md" >}}).
 
 ### `ClientId` {#digikey-clientid}
 
 - **Typ:** Text
 - **Standard:** leer
 - **Werte:** Client-ID der App
-- **Liest:** niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
-- **Wirksam:** – (wird noch nicht ausgewertet)
-- **Siehe auch:** [`[DigiKey] ClientSecret`](#digikey-clientsecret)
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Kommandozeile:** Umgebung `ELAGER_DIGIKEY_CLIENT_ID` (gehen der Datei vor)
+- **Siehe auch:** [`[DigiKey] ClientSecret`](#digikey-clientsecret), Handbuch: [Händler-Schnittstellen – DigiKey]({{< relref "haendler.md" >}})
 
-OAuth-Client-ID einer DigiKey-App (Product Information v4).
+OAuth-Client-ID einer DigiKey-App (Production App mit dem Produkt „Product Information V4“). Ohne Client-ID und Client-Secret bleibt die DigiKey-Schnittstelle aus. Die Umgebungsvariable hat Vorrang vor der Datei.
 
 ```ini
 [DigiKey]
@@ -1256,12 +1261,13 @@ ClientId=<Client-ID>
 - **Typ:** Text
 - **Standard:** leer
 - **Werte:** Client-Secret der App
-- **Liest:** niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
-- **Wirksam:** – (wird noch nicht ausgewertet)
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Kommandozeile:** Umgebung `ELAGER_DIGIKEY_CLIENT_SECRET` (gehen der Datei vor)
 - **Geheimnis:** ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
 - **Siehe auch:** [`[DigiKey] ClientId`](#digikey-clientid)
 
-OAuth-Client-Secret zu [`[DigiKey] ClientId`](#digikey-clientid).
+OAuth-Client-Secret zu [`[DigiKey] ClientId`](#digikey-clientid). ElagER schickt es nur an den Anmeldeendpunkt von DigiKey, zeigt es nie an und schreibt es in kein Protokoll. Die Umgebungsvariable hat Vorrang vor der Datei.
 
 ```ini
 [DigiKey]
@@ -1273,15 +1279,80 @@ ClientSecret=<Secret>
 - **Typ:** Schalter
 - **Standard:** `0`
 - **Werte:** `0` oder `1`
-- **Liest:** niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
-- **Wirksam:** – (wird noch nicht ausgewertet)
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
 - **Schreibt ElagER:** Die Einstellungsseite schreibt beim Speichern `Sandbox=0`, wenn der Schlüssel fehlt.
 
-Die Sandbox von DigiKey statt der Produktiv-API verwenden.
+Die Sandbox von DigiKey (`sandbox-api.digikey.com`) statt der Produktiv-API (`api.digikey.com`) verwenden. Die Sandbox liefert Antworten im richtigen Aufbau, aber nicht unbedingt passende Daten; sie braucht eine eigene Sandbox-App.
 
 ```ini
 [DigiKey]
 Sandbox=1
+```
+
+### `Tageslimit` {#digikey-tageslimit}
+
+- **Typ:** ganze Zahl
+- **Standard:** `1000`
+- **Werte:** Anzahl Abfragen je Tag, `0` bis `100000`
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Schreibt ElagER:** Die Einstellungsseite schreibt beim Speichern `Tageslimit=1000`, wenn der Schlüssel fehlt.
+
+So viele Abfragen (Suche, Produktdetails) erlaubt sich ElagER je Tag bei DigiKey; DigiKey selbst erlaubt 1000 am Tag und 120 je Minute. ElagER zählt seine Abfragen, liest den Rest aus der Antwort (`X-RateLimit-Remaining`), wartet bei einem kurzen `Retry-After` einmal und stoppt bis zur genannten Zeit, wenn das Tageslimit erreicht ist. Antworten bleiben 24 Stunden gespeichert und kosten dann keine Abfrage. Der Zähler beginnt mit jedem Tag und nach einem Neustart neu.
+
+```ini
+[DigiKey]
+Tageslimit=800
+```
+
+### `Abgleich` {#digikey-abgleich}
+
+- **Typ:** Schalter
+- **Standard:** `0`
+- **Werte:** `0` oder `1`
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Schreibt ElagER:** Die Einstellungsseite schreibt beim Speichern `Abgleich=0`, wenn der Schlüssel fehlt.
+- **Siehe auch:** [`[DigiKey] AbgleichStunde`](#digikey-abgleichstunde), [`[DigiKey] AbgleichMax`](#digikey-abgleichmax)
+
+Nächtlicher Abgleich der DigiKey-Angebote (Lieferantenangebote mit der Adresse „DigiKey“): Preis und Datum der letzten Webabfrage (`WDatum`) neu, eine Abfrage je Bestellnummer. Läuft im Server, nicht mit `--readonly`.
+
+```ini
+[DigiKey]
+Abgleich=1
+```
+
+### `AbgleichStunde` {#digikey-abgleichstunde}
+
+- **Typ:** ganze Zahl
+- **Standard:** `3`
+- **Werte:** Stunde `0` bis `23` (Ortszeit)
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Schreibt ElagER:** Die Einstellungsseite schreibt beim Speichern `AbgleichStunde=3`, wenn der Schlüssel fehlt.
+
+Stunde, in der der nächtliche Abgleich ([`[DigiKey] Abgleich`](#digikey-abgleich)) einmal am Tag läuft.
+
+```ini
+[DigiKey]
+AbgleichStunde=2
+```
+
+### `AbgleichMax` {#digikey-abgleichmax}
+
+- **Typ:** ganze Zahl
+- **Standard:** `200`
+- **Werte:** Anzahl Abfragen, `0` bis `100000`
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Schreibt ElagER:** Die Einstellungsseite schreibt beim Speichern `AbgleichMax=200`, wenn der Schlüssel fehlt.
+
+Höchstens so viele Bestellnummern fragt ein Abgleich aller DigiKey-Angebote ab (nachts oder mit „Alle DigiKey-Angebote abgleichen“; meist ein Aufruf je Nummer, ein erneuertes Token oder eine Wiederholung nach 429 kommen hinzu). Die am längsten nicht geprüften Angebote kommen zuerst, der Rest folgt beim nächsten Mal. Er hört auch auf, wenn [`[DigiKey] Tageslimit`](#digikey-tageslimit) oder das Tageslimit von DigiKey erreicht ist.
+
+```ini
+[DigiKey]
+AbgleichMax=300
 ```
 
 ## `[Farnell]` {#abschnitt-farnell}

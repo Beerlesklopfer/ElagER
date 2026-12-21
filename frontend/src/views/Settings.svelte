@@ -20,6 +20,7 @@
   import ChartSettings from '../components/ChartSettings.svelte';
   import MailSettings from '../components/MailSettings.svelte';
   import ProfileSettings from '../components/ProfileSettings.svelte';
+  import ShopSettings from '../components/ShopSettings.svelte';
   import { auth, can, loggedIn, loginName, logout, changePassword } from '../lib/auth.svelte.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import Modal from '../components/Modal.svelte';
@@ -36,8 +37,8 @@
   }
 
   // "Benutzer" only where the server would allow it (right benutzer, this computer, the token)
-  const tabs = $derived(['general', ...(app.info?.elager_ddl_version >= 24 ? ['company'] : []), ...(app.info?.elager_ddl_version >= 48 && (!loggedIn() || can('einstellungen')) ? ['accounts'] : []), ...(app.info?.elager_ddl_version >= 29 && (!loggedIn() || can('einstellungen')) ? ['mail'] : []), 'labels', 'boxes', 'ai', 'elager', 'elela', ...(app.info?.elager_ddl_version >= 14 && can('benutzer') ? ['users'] : [])]);
-  const allTabs = ['general', 'company', 'accounts', 'mail', 'labels', 'boxes', 'ai', 'elager', 'elela', 'users'];
+  const tabs = $derived(['general', ...(app.info?.elager_ddl_version >= 24 ? ['company'] : []), ...(app.info?.elager_ddl_version >= 48 && (!loggedIn() || can('einstellungen')) ? ['accounts'] : []), ...(app.info?.elager_ddl_version >= 29 && (!loggedIn() || can('einstellungen')) ? ['mail'] : []), 'labels', 'boxes', 'ai', ...(!loggedIn() || can('einstellungen') ? ['shops'] : []), 'elager', 'elela', ...(app.info?.elager_ddl_version >= 14 && can('benutzer') ? ['users'] : [])]);
+  const allTabs = ['general', 'company', 'accounts', 'mail', 'labels', 'boxes', 'ai', 'shops', 'elager', 'elela', 'users'];
   // tab "KI": the AI chat's servers (ElageR.ini) and the AI interface (MCP)
   const aiParts = ['chat', 'mcp'];
   const iniTab = (k) => k === 'elager' || k === 'elela' || k === 'ai';
@@ -133,6 +134,8 @@
     <LabelSettings />
   {:else if tab === 'boxes'}
     <BoxKindSettings />
+  {:else if tab === 'shops'}
+    <ShopSettings onini={() => switchTab('elager')} />
   {:else if tab === 'ai'}
     <div class="seg" role="tablist" aria-label={t('settings.tab.ai')}>
       {#each aiParts as p}
