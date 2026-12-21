@@ -18,6 +18,7 @@
   // a deleted server falls back to the default.
   // The API key is write-only: the server only says whether one is set; an empty
   // field keeps it, "remove key" deletes it.
+  import { untrack } from 'svelte';
   import { api } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { toast, fail } from '../lib/toast.svelte.js';
@@ -142,12 +143,13 @@
     origSearch = (first('KI', 'Suche')?.value ?? '').trim();
     search = origSearch;
     const dv = (k) => (first('KI', k)?.value ?? '').trim();
-    orig = { docsOn: ['1', 'true', 'yes'].includes(lc(dv('Belege'))), docsServer: dv('BelegeServer'), docsModel: dv('BelegeModell'), docsPages: dv('BelegeSeiten'), docsCtx: dv('BelegeKontext') };
-    docsPages = orig.docsPages;
-    docsCtx = orig.docsCtx;
-    docsOn = orig.docsOn;
-    docsServer = orig.docsServer ? String(list.find((s) => lc(s.name) === lc(orig.docsServer))?.id ?? 'raw') : '';
-    docsModel = orig.docsModel;
+    const o = { docsOn: ['1', 'true', 'yes'].includes(lc(dv('Belege'))), docsServer: dv('BelegeServer'), docsModel: dv('BelegeModell'), docsPages: dv('BelegeSeiten'), docsCtx: dv('BelegeKontext') };
+    orig = o;
+    docsPages = o.docsPages;
+    docsCtx = o.docsCtx;
+    docsOn = o.docsOn;
+    docsServer = o.docsServer ? String(list.find((s) => lc(s.name) === lc(o.docsServer))?.id ?? 'raw') : '';
+    docsModel = o.docsModel;
     tests = {};
     vtests = {};
     models = {};
@@ -156,7 +158,13 @@
     requery = new Set();
     if (again.length) setTimeout(() => again.forEach((s) => queryModels(s)), 0);
   }
-  $effect(() => { file.fingerprint; load(); });
+  // load() reads and writes state of this component (orig, servers, …): run untracked,
+  // otherwise the effect depends on what it just wrote and invalidates itself without
+  // end (effect_update_depth_exceeded, every later click is lost). It depends only on
+  // the content of the file: the same file delivered again (same fingerprint) keeps
+  // the unsaved edits.
+  const fingerprint = $derived(file.fingerprint);
+  $effect(() => { fingerprint; untrack(load); });
 
   const ro = $derived(!file.writable);
   const roTitle = $derived(ro ? t('aiset.ro_title') : '');

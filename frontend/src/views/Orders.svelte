@@ -154,7 +154,9 @@
   // the display state (server: anzeige_status, derived, never stored) in the order of an order's life
   const DISPLAY = ['offen', 'bestellt', 'ab_erhalten', 'geliefert', 'teillieferung', 'eingelagert', 'abgeschlossen', 'spaeter', 'storniert'];
   const display = (o) => o.anzeige_status ?? '';
-  const derived = (o) => display(o) === 'ab_erhalten' || display(o) === 'abgeschlossen';
+  // never name a top-level binding after a rune (derived, state, effect …): Svelte then reads
+  // $derived(…) as a store subscription of it, and the view dies on load
+  const inferredState = (o) => display(o) === 'ab_erhalten' || display(o) === 'abgeschlossen';
   const displayClass = (k) => ({ bestellt: 'copper', ab_erhalten: 'copper', geliefert: 'ok', eingelagert: 'ok', abgeschlossen: 'done', teillieferung: 'warn', storniert: 'bad' })[k] ?? '';
 
   async function setStatus(o, s) {
@@ -276,7 +278,7 @@
                           <select class="status {statusClass(o.status)}" value={o.status} onchange={(e) => setStatus(o, e.currentTarget.value)} aria-label={t('orders.set_status')}>
                             {#each statusOpts as so}<option value={so.value}>{so.label}</option>{/each}
                           </select>
-                          {#if derived(o)}<div><span class="pill {displayClass(display(o))}" title={t(`orders.display_hint.${display(o)}`)}>{t(`orders.display.${display(o)}`)}</span></div>{/if}
+                          {#if inferredState(o)}<div><span class="pill {displayClass(display(o))}" title={t(`orders.display_hint.${display(o)}`)}>{t(`orders.display.${display(o)}`)}</span></div>{/if}
                           {#if o.sdatum}<div class="small muted">{date(o.sdatum)}</div>{/if}
                         </td>
                         <td class="num rowbtns">
