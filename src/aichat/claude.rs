@@ -110,6 +110,8 @@ pub(crate) fn client(ep: &Endpoint, timeout: Duration) -> Result<Client> {
     client_for(&ep.url, key, ep.ca.clone(), timeout)
 }
 
+/// The key goes as `authorization: Bearer` (the SDK's way since API version
+/// 2026-10-21; the Claude API takes an API key there as well as in `x-api-key`).
 fn client_for(url: &str, key: &str, ca: Option<PathBuf>, timeout: Duration) -> Result<Client> {
     Client::builder()
         .api_key(key)
@@ -585,9 +587,11 @@ mod tests {
         assert_eq!(seen.len(), 2);
         let first = &seen[0];
         assert!(first.path.ends_with("/v1/messages"), "{}", first.path);
-        // the SDK sends the API key as a bearer token
+        // the SDK (API version 2026-10-21) sends the API key as a bearer token, which the
+        // Claude API takes for API keys like `x-api-key`; exactly one credential header
         assert_eq!(first.header("authorization"), Some("Bearer sk-test-123"), "{:?}", first.headers);
-        assert!(first.header("anthropic-version").is_some_and(|v| !v.is_empty()));
+        assert_eq!(first.header("anthropic-version"), Some(anthropic::Client::API_VERSION));
+        assert!(first.header("x-api-key").is_none() && first.header("api-key").is_none(), "{:?}", first.headers);
         assert!(first.header("anthropic-beta").is_some_and(|v| v.contains(FALLBACK_BETA)), "{:?}", first.headers);
         let b = &first.body;
         assert_eq!(b["model"], "claude-opus-5-5");

@@ -34,6 +34,8 @@ const MAX_ARTICLE: usize = 40;
 const MAX_FACH: usize = 20;
 /// Free compartments named at most.
 const MAX_FREE: usize = 12;
+/// Most pieces one card books (a proposal of the model may be off by orders of magnitude).
+pub const MAX_QTY: f64 = 10_000_000.0;
 
 /// The card as the model proposes it and the user edits it.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
@@ -273,14 +275,18 @@ async fn check_tx(tx: &mut Tx, card: &Card) -> Result<CardView> {
     }
     if c.quantity.is_none_or(|q| !q.is_finite() || q <= 0.0) {
         warnings.push("Menge fehlt".into());
+    } else if c.quantity.is_some_and(|q| q > MAX_QTY) {
+        warnings.push(format!("Menge unplausibel groß (höchstens {MAX_QTY:.0} Stück)"));
     }
     Ok(CardView { card: c, part, variant, package, manufacturer, r#box: boxname, free, occupied, warnings })
 }
 
 /// Whether running the card creates master data (maker, part or variant): that
-/// needs the right to maintain parts besides the one to book stock.
+/// needs the right to maintain parts besides the one to book stock. A maker is
+/// only made for a new variant: with an existing one, part and maker fields of
+/// the card are not used.
 pub fn creates_master_data(card: &Card) -> bool {
-    id(card.variant_id).is_none() || (id(card.manufacturer_id).is_none() && clean(&card.manufacturer_name, MAX_NAME).is_some())
+    id(card.variant_id).is_none()
 }
 
 /// Runs the card in one booking transaction as `actor` (see the module text).
@@ -297,6 +303,9 @@ pub async fn execute(db: &Db, actor: &Actor, card: &Card, confirm_occupied: bool
 
 async fn execute_tx(tx: &mut Tx, actor: &Actor, card: &Card, confirm_occupied: bool) -> Result<Stored> {
     let qty = card.quantity.filter(|q| q.is_finite() && *q > 0.0).ok_or_else(|| invalid("Menge (Stück) fehlt oder ist nicht größer als 0"))?;
+    if qty > MAX_QTY {
+        return Err(invalid(format!("Menge {qty} ist unplausibel groß (höchstens {MAX_QTY:.0} Stück je Karte)")));
+    }
     let box_id = id(card.box_id).ok_or_else(|| invalid("Kiste fehlt"))?;
     let fach = norm_compartment(&card.compartment);
     // 1. the part
@@ -365,7 +374,10 @@ async fn execute_tx(tx: &mut Tx, actor: &Actor, card: &Card, confirm_occupied: b
                 // the source of the datasheet; the file itself is stored separately (Datenblätter)
                 d.insert("info".into(), Value::Text(format!("Datenblatt: {u}").chars().take(MAX_INFO).collect()));
             }
-            crud::insert(tx, "bauteilvariante", &d).await?
+            let v = crud::insert(tx, "bauteilvariante", &d).await?;
+            // the package's picture becomes the variant's, as with every new variant
+            super::parts::package_photo(tx, v, None, &d).await?;
+            v
         }
     };
     // 3. the place
@@ -498,6 +510,10 @@ mod tests {
         assert!(format!("{e:#}").contains("existiert bereits"), "{e:#}");
         // no type for a new part
         assert!(execute(&db, &actor(), &Card { type_id: None, ..new_card() }, false).await.is_err());
+        // a quantity far beyond any bag or reel (a proposal off by orders of magnitude)
+        let e = execute(&db, &actor(), &Card { quantity: Some(1e12), ..new_card() }, false).await.unwrap_err();
+        assert!(format!("{e:#}").contains("unplausibel"), "{e:#}");
+        assert!(check(&db, &Card { quantity: Some(1e12), ..new_card() }).await.unwrap().warnings.iter().any(|w| w.contains("unplausibel")));
         let after = [count(&db, "adr").await, count(&db, "bauteil").await, count(&db, "bauteilvariante").await, count(&db, "bauteilkiste").await, count(&db, "bauteilbewegung").await];
         assert_eq!(before, after, "rolled back");
         // confirmed: the occupied compartment is used
@@ -510,5 +526,7 @@ mod tests {
         assert!(creates_master_data(&new_card()));
         assert!(!creates_master_data(&Card { variant_id: Some(20), ..Default::default() }));
         assert!(creates_master_data(&Card { part_id: Some(10), ..Default::default() }), "a new variant");
+        // an existing variant: a maker name the model added is not used, so no right `teile` is needed
+        assert!(!creates_master_data(&Card { variant_id: Some(20), manufacturer_name: Some("Würth".into()), part_name: Some("x".into()), ..Default::default() }));
     }
 }

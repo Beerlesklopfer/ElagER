@@ -670,7 +670,7 @@ pub async fn update_variant_with(db: &Db, actor: &Actor, id: i64, data: Data, pk
 /// variant `id` was written with `data`, a package new to it (`old` = the package
 /// before) hands its picture over ([`super::photos::take_package_photo`]).
 /// A picture given in the same change (`foto_id`) wins.
-async fn package_photo(tx: &mut crate::db::Tx, id: i64, old: Option<i64>, data: &Data) -> Result<()> {
+pub(crate) async fn package_photo(tx: &mut crate::db::Tx, id: i64, old: Option<i64>, data: &Data) -> Result<()> {
     if data.contains_key("foto_id") {
         return Ok(());
     }
