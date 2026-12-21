@@ -2978,6 +2978,7 @@ export default {
   'disposal.teilwert': "Teilwert",
   'disposal.compensation': "Entschädigung (Versicherung)",
   'disposal.compensation_short': "Entschädigung",
+  'disposal.compensation_date': "Entschädigung erhalten am (leer: Tag des Abgangs)",
   'disposal.reason': "Grund / Bemerkung",
   'disposal.reason_required': "Grund (Pflicht: Diebstahl, Verlust, Defekt …)",
   'disposal.need_reason': "Bei Verlust/Defekt ist der Grund Pflicht",

@@ -51,11 +51,14 @@ pub const LINES_V51: &str = "konto_abgang_v51";
 /// point 16; Steuerberater prüft) per new booking case.
 pub const SALE_EUER_LINE: &str = "Veräußerung oder Entnahme von Anlagevermögen";
 pub const BOOK_VALUE_EUER_LINE: &str = "Restbuchwert der ausgeschiedenen Anlagegüter";
+/// The compensation (insurance) of a loss: other business income (Steuerberater prüft).
+pub const COMPENSATION_EUER_LINE: &str = "Sonstige Betriebseinnahmen";
 pub const EUER_LINES_V51: &[(&str, &str)] = &[
     ("anlage_erloes", SALE_EUER_LINE),
     ("entnahme_gegenstand", SALE_EUER_LINE),
     ("anlage_abgang", BOOK_VALUE_EUER_LINE),
     ("anlage_afaa", super::ddl_anlage::AFA_EUER_LINE),
+    ("anlage_entschaedigung", COMPENSATION_EUER_LINE),
 ];
 
 /// Values of `Art`.

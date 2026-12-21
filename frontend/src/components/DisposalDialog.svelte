@@ -27,7 +27,7 @@
   $effect(() => {
     if (!open) { f = null; plan = null; file = null; return; }
     if (f) return;
-    f = { art: 'verkauf', am: localToday(), betrag: '', entschaedigung: '', konto: 'bank', bankkonto_id: '', grund: '' };
+    f = { art: 'verkauf', am: localToday(), betrag: '', entschaedigung: '', entschaedigung_am: '', konto: 'bank', bankkonto_id: '', grund: '' };
     api.get('/company/bank-accounts').then((b) => {
       ownBanks = b.filter((x) => x.aktiv);
       const std = ownBanks.find((x) => x.standard) ?? ownBanks[0];
@@ -94,6 +94,9 @@
       {/if}
       {#if f.art === 'verlust'}
         <label class="field">{t('disposal.compensation')}<input bind:value={f.entschaedigung} inputmode="decimal" /></label>
+        {#if String(f.entschaedigung ?? '').trim()}
+          <label class="field">{t('disposal.compensation_date')}<input type="date" bind:value={f.entschaedigung_am} min={f.am} max={localToday()} placeholder={f.am} /></label>
+        {/if}
       {/if}
       {#if takesMoney(f.art, f)}
         <label class="field">{t('sales.pay_account')}
@@ -118,7 +121,7 @@
               <thead><tr><th>{t('disposal.booking')}</th><th>{t('assets.accounts')}</th><th class="num">{t('sales.amount')}</th></tr></thead>
               <tbody>
                 {#if plan.afa}<tr><td>{plan.afa.text}</td><td class="mono">{plan.afa.soll_konto} → {plan.afa.haben_konto}</td><td class="num mono">{euro(plan.afa.betrag)}</td></tr>{/if}
-                {#each plan.buchungen as x}<tr><td>{x.text}</td><td class="mono">{x.soll_konto} → {x.haben_konto}</td><td class="num mono">{euro(x.betrag)}</td></tr>{/each}
+                {#each plan.buchungen as x}<tr><td>{x.text}{#if x.belegdatum}<div class="small muted">{date(x.belegdatum)}</div>{/if}</td><td class="mono">{x.soll_konto} → {x.haben_konto}</td><td class="num mono">{euro(x.betrag)}</td></tr>{/each}
               </tbody>
             </table>
           {:else}

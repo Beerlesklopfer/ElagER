@@ -161,7 +161,17 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     let lines = vec![line("Einweisung", "50.00", None), line("Messplatz gebraucht", "250.00", Some(c_id))];
     let inv = invoice::create_draft(db, &a, &NewDraft { adr_id: Some(1), positionen: Some(lines), ..Default::default() }).await.unwrap();
     assert_eq!(invoice::get(db, inv).await.unwrap().positionen[1].anlage_id, Some(c_id));
+    // the small-business turnover (§ 19 UStG) leaves the asset sale out
+    let turnover = |db: &Db| {
+        let db = db.clone();
+        async move {
+            let mut tx = db.begin_read().await.unwrap();
+            invoice::turnover(&mut tx, y).await.unwrap()
+        }
+    };
+    let t0 = turnover(db).await;
     let issued = invoice::issue(db, store, &a, inv).await.unwrap();
+    assert_eq!(turnover(db).await - t0, d("50.00"), "only the line without asset counts");
     let b = journal::invoice_bookings(db, inv).await.unwrap();
     let rev: Vec<(&str, Decimal)> = b.iter().map(|x| (x.haben_konto.as_str(), x.betrag)).collect();
     assert!(rev.contains(&("8195", d("50.00"))) && rev.contains(&("8829", d("250.00"))), "{rev:?}");
@@ -185,6 +195,7 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     assert_eq!(l8829.euer_zeile.as_deref(), Some(crate::db::ddl_abgang::SALE_EUER_LINE));
     // the invoice cancelled: the disposal reversed, the asset active again
     invoice::cancel(db, store, &a, inv).await.unwrap();
+    assert_eq!(turnover(db).await, t0, "the cancellation takes back only what counted");
     let got = get(db, c_id).await;
     assert_eq!((got.status.as_str(), got.restbuchwert), (fa::ACTIVE, d("400.00")));
     assert!(got.abgaenge.last().unwrap().storno_am.is_some());
@@ -224,11 +235,28 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     // --- Verlust/Defekt (C): reason required, AfaA 4840 an 0490, compensation Kasse an 2742
     let e = preview(db, c_id, &input(LOSS)).await.unwrap_err().to_string();
     assert!(e.contains("Grund fehlt"), "{e}");
-    let loss = Input { grund: Some("Diebstahl aus dem Firmenwagen, Anzeige liegt bei".into()), entschaedigung: Some(d("100.00")), konto: Some("kasse".into()), ..input(LOSS) };
+    // lost yesterday, the insurance paid today: the compensation is booked on its own day
+    let lost = today.pred_opt().unwrap();
+    let loss = Input {
+        am: Some(lost),
+        grund: Some("Diebstahl aus dem Firmenwagen, Anzeige liegt bei".into()),
+        entschaedigung: Some(d("100.00")),
+        entschaedigung_am: Some(today),
+        konto: Some("kasse".into()),
+        ..input(LOSS)
+    };
+    let e = preview(db, c_id, &Input { entschaedigung_am: Some(lost.pred_opt().unwrap()), ..loss.clone() }).await.unwrap_err().to_string();
+    assert!(e.contains("vor dem Abgang"), "{e}");
+    let e = preview(db, c_id, &Input { entschaedigung: None, konto: None, ..loss.clone() }).await.unwrap_err().to_string();
+    assert!(e.contains("nur mit einer Entschädigung"), "{e}");
+    let pv = preview(db, c_id, &loss).await.unwrap();
+    assert_eq!((pv.entschaedigung_am, pv.buchungen[0].belegdatum, pv.buchungen[1].belegdatum), (Some(today), None, Some(today)), "{pv:?}");
     let done = book(db, &a, c_id, &loss, None).await.unwrap();
     let nrs: Vec<String> = done.buchungen.iter().filter_map(|b| b.buchungsnr.clone()).collect();
     assert_eq!(row(db, &nrs[0]).await, ("4840".into(), "0490".into(), d("400.00"), CASE_UNSCHEDULED.into()));
     assert_eq!(row(db, &nrs[1]).await, ("1000".into(), "2742".into(), d("100.00"), CASE_COMPENSATION.into()));
+    assert_eq!(booking(db, &format!("Buchungsnr = '{}'", nrs[0])).await.belegdatum, Some(lost));
+    assert_eq!(booking(db, &format!("Buchungsnr = '{}'", nrs[1])).await.belegdatum, Some(today));
     assert!(!fa::preview(db, y).await.unwrap().positionen.iter().any(|l| l.anlage_id == c_id));
     cancel(db, &a, done.abgang_id.unwrap(), None).await.unwrap();
     assert_eq!(get(db, c_id).await.status, fa::ACTIVE);
@@ -247,6 +275,39 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     assert!(after.zeilen.iter().any(|z| z.zeile == crate::db::ddl_abgang::BOOK_VALUE_EUER_LINE));
     let got = get(db, c_id).await;
     assert_eq!((got.status.as_str(), got.abgaenge.len()), (fa::DISPOSED, 4));
+
+    // the incoming document of a disposed asset is not cancelled before the disposal
+    let e = inc::cancel(db, &a, got.eingangsbeleg_id, None).await.unwrap_err().to_string();
+    assert!(e.contains("abgegangen") && e.contains("zuerst den Abgang stornieren"), "{e}");
+
+    // concurrency guards (MySQL/MariaDB snapshot): a plan read before another
+    // transaction disposed of the asset is not written; a reversal finds the asset changed
+    {
+        // F: a fresh asset bought this year
+        let f_id = asset(db, p, &nr("F"), &format!("{y}-01-01"), "200.00", "Netzteil").await;
+        let mut tx = db.begin("test").await.unwrap();
+        let mut plan = plan_tx(&mut tx, f_id, &input(SCRAP), Source::Direct, false).await.unwrap();
+        tx.execute(&format!("UPDATE {} SET Status = 'abgegangen' WHERE ID = ?", fa::TABLE), &[Value::Int(f_id)]).await.unwrap();
+        let e = write_tx(&mut tx, &a, &mut plan, None, None, None).await.unwrap_err().to_string();
+        assert!(e.contains("inzwischen abgegangen"), "{e}");
+        drop(tx);
+        assert_eq!(get(db, f_id).await.status, fa::ACTIVE, "rolled back");
+
+        // a sale by invoice after a change of the chart is refused
+        let mut tx = db.begin("test").await.unwrap();
+        tx.execute(&format!("UPDATE {} SET Kontenrahmen = 'SKR04' WHERE ID = ?", fa::TABLE), &[Value::Int(f_id)]).await.unwrap();
+        let e = plan_tx(&mut tx, f_id, &input(SALE), Source::Invoice("RE-TEST"), true).await.unwrap_err().to_string();
+        assert!(e.contains("Kontenrahmen SKR04") && e.contains("direkt buchen"), "{e}");
+        drop(tx);
+
+        let did = got.abgaenge.last().unwrap().id;
+        let mut tx = db.begin("test").await.unwrap();
+        tx.execute(&format!("UPDATE {} SET Status = 'aktiv' WHERE ID = ?", fa::TABLE), &[Value::Int(c_id)]).await.unwrap();
+        let e = revert_tx(&mut tx, &a, did, today).await.unwrap_err().to_string();
+        assert!(e.contains("nicht mehr abgegangen"), "{e}");
+        drop(tx);
+        assert_eq!(get(db, c_id).await.status, fa::DISPOSED, "rolled back");
+    }
 }
 
 #[tokio::test]
@@ -278,7 +339,9 @@ async fn upgrade_adds_disposals() {
     let cases = ddl_abgang::NEW_CASES_V51.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(", ");
     assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM elager_konto_zuordnung WHERE Buchungsfall IN ({cases})")).await, 10);
     db.execute_raw(&format!("DELETE FROM elager_konto_zuordnung WHERE Buchungsfall IN ({cases})")).await.unwrap();
-    db.execute_raw("UPDATE elager_konto SET EUER_Zeile = NULL, StB_Pruefen = 0 WHERE Kontenrahmen = 'SKR04' AND Konto IN ('4849', '6895')").await.unwrap();
+    db.execute_raw("UPDATE elager_konto SET EUER_Zeile = NULL, StB_Pruefen = 0 WHERE Kontenrahmen = 'SKR04' AND Konto IN ('4849', '6895', '4970')").await.unwrap();
+    // an installation from before v51: the accounts of ElagER's SKR03 rows do not exist yet
+    db.execute_raw("DELETE FROM elager_konto WHERE Kontenrahmen = 'SKR03' AND Konto IN ('8829', '2310', '4840', '8905', '2742')").await.unwrap();
     db.execute_raw(&format!("DELETE FROM elager_meta WHERE name IN ('{}', '{}')", ddl_abgang::CASES_V51, ddl_abgang::LINES_V51)).await.unwrap();
     db.execute_raw("UPDATE elager_meta SET val = 50 WHERE name = 'ddl_version'").await.unwrap();
     db.reload_schema().await.unwrap();
@@ -290,6 +353,23 @@ async fn upgrade_adds_disposals() {
     assert_eq!(count(&db, &sale).await, 1);
     let rbw = format!("SELECT COUNT(*) FROM elager_konto WHERE Kontenrahmen = 'SKR04' AND Konto = '6895' AND EUER_Zeile = '{}'", ddl_abgang::BOOK_VALUE_EUER_LINE);
     assert_eq!(count(&db, &rbw).await, 1);
+    // every account of the new cases exists with the flag and its EÜR line
+    for (chart, konto, line) in [
+        ("SKR03", "8829", Some(ddl_abgang::SALE_EUER_LINE)),
+        ("SKR03", "2310", Some(ddl_abgang::BOOK_VALUE_EUER_LINE)),
+        ("SKR03", "4840", Some(crate::db::ddl_anlage::AFA_EUER_LINE)),
+        ("SKR03", "8905", Some(ddl_abgang::SALE_EUER_LINE)),
+        ("SKR03", "2742", Some(ddl_abgang::COMPENSATION_EUER_LINE)),
+        ("SKR04", "4970", Some(ddl_abgang::COMPENSATION_EUER_LINE)),
+    ] {
+        let r = db
+            .query_one(&format!("SELECT StB_Pruefen, EUER_Zeile FROM elager_konto WHERE Kontenrahmen = '{chart}' AND Konto = '{konto}'"), &[])
+            .await
+            .unwrap()
+            .unwrap_or_else(|| panic!("{chart} {konto} fehlt nach dem Upgrade"));
+        assert_eq!(r.int("stb_pruefen"), Some(1), "{chart} {konto}");
+        assert_eq!(r.text("euer_zeile").as_deref(), line, "{chart} {konto}");
+    }
     // once: a case the user deleted and an own line stay when the upgrade runs again
     db.execute_raw("DELETE FROM elager_konto_zuordnung WHERE Kontenrahmen = 'SKR03' AND Buchungsfall = 'anlage_erloes'").await.unwrap();
     db.execute_raw("UPDATE elager_konto SET EUER_Zeile = 'Eigene Zeile' WHERE Kontenrahmen = 'SKR04' AND Konto = '6895'").await.unwrap();

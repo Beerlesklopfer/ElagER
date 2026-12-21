@@ -1520,7 +1520,7 @@ Entscheidungen des Nutzers (21.12.2026): Abgänge von Anlagen als
 Defekt: außerplanmäßige Abschreibung) und **Entnahme ins Privatvermögen**
 (Teilwert, den der Nutzer eingibt). Ein Verkauf geht auf beiden Wegen: über
 eine Position der Ausgangsrechnung oder direkt („Abgang“). Konten und
-EÜR-Zeilen: Steuerberater prüft (offene Punkte 46–50).
+EÜR-Zeilen: Steuerberater prüft (offene Punkte 46–51).
 
 ### Tabelle `elager_anlage_abgang`
 
@@ -1549,7 +1549,7 @@ Abgangs (nicht in der Zukunft, nicht in einer festgeschriebenen Periode).
 | Verkauf (direkt) | Bank/Kasse/PayPal an `anlage_erloes` (Erlös); `anlage_abgang` an Anlagekonto (Restbuchwert) |
 | Verkauf (Rechnung) | Ausstellen: die Position geht statt auf die Umsatzerlöse auf `anlage_erloes` (Forderungen an `anlage_erloes`, kein doppelter Erlös); dazu `anlage_abgang` an Anlagekonto |
 | Verschrottung | `anlage_abgang` an Anlagekonto (Restbuchwert) |
-| Verlust/Defekt | `anlage_afaa` an Anlagekonto (Restbuchwert); Entschädigung gesondert: Bank/Kasse/PayPal an `anlage_entschaedigung` |
+| Verlust/Defekt | `anlage_afaa` an Anlagekonto (Restbuchwert); Entschädigung gesondert: Bank/Kasse/PayPal an `anlage_entschaedigung`, gebucht am Tag des Zahlungseingangs (`entschaedigung_am`, Vorgabe der Tag des Abgangs; nicht davor, nicht in der Zukunft, nicht in einer festgeschriebenen Periode) |
 | Entnahme | Privatentnahmen an `entnahme_gegenstand` (Teilwert); `anlage_abgang` an Anlagekonto (Restbuchwert) |
 
 Restbuchwert 0 € und kein Geld: keine Buchung, der Abgang wird nur vermerkt.
@@ -1557,7 +1557,8 @@ Kleinunternehmer: ohne Umsatzsteuer; bei Regelbesteuerung lehnt ElagER
 Verkauf und Entnahme mit Betrag ab (offener Punkt 49).
 
 **AfA:** Die AfA früherer Jahre muss gebucht sein, sonst Ablehnung („zuerst
-AfA buchen für <Jahr>“). Die fällige AfA des Abgangsjahres (bei
+AfA buchen für <Jahr>“). Ist für ein früheres Jahr schon AfA gebucht (auch
+nur teilweise, etwa von Hand), gilt es als gebucht – kein Hinweis „AfA fehlt“. Die fällige AfA des Abgangsjahres (bei
 `digital_1j` die volle AfA im Jahr der Anlagebuchung) bucht der Abgang mit,
 zum Tag des Abgangs, und nennt sie in der Vorschau; der Restbuchwert danach
 wird ausgebucht. „AfA buchen“ übergeht abgegangene Anlagen.
@@ -1568,7 +1569,30 @@ mit dem Nettobetrag dieser Positionen auf `anlage_erloes` und schreibt den
 Abgang (Art `verkauf`, `Konto` `forderung`) in derselben Transaktion. Der
 **Storno der Rechnung** storniert die Abgangsbuchungen (nicht die AfA) und
 setzt die Anlage auf `aktiv`. Der Erlös zählt in der EÜR mit der Zahlung
-der Rechnung (Zuflussprinzip, Aufteilung wie bei jeder Rechnung).
+der Rechnung (Zuflussprinzip, Aufteilung wie bei jeder Rechnung). Ist die
+Anlage in einem anderen Kontenrahmen gebucht als dem, den die Firma am
+Rechnungstag führt (Kontenrahmen gewechselt), lehnt das Ausstellen ab: den
+Abgang dann direkt buchen.
+
+**Kleinunternehmergrenze (§ 19 UStG):** Positionen mit Anlagegut zählen
+nicht zum Umsatz der Grenzprüfung (Gesamtumsatz nach § 19 Abs. 2 UStG ohne
+die Umsätze von Wirtschaftsgütern des Anlagevermögens) – weder beim
+Ausstellen noch in der Summe des Jahres; der Storno einer solchen Rechnung
+(seine Positionen tragen kein `Anlage_ID`) wird über `Bezug_ID` ebenso
+herausgerechnet. Steuerberater prüft (offener Punkt 51).
+
+**Gleichzeitige Zugriffe:** Abgang und Storno lesen die Anlage mit
+Sperre (`FOR UPDATE`); der Status kommt aus dieser sperrenden Lesung
+(MySQL/MariaDB lesen sonst aus dem Schnappschuss der Transaktion), die
+AfA-Zeilen werden auf MySQL/MariaDB sperrend gegengeprüft. Das Setzen auf
+`abgegangen` bzw. zurück auf `aktiv` muss genau eine Zeile treffen, sonst
+Ablehnung („inzwischen abgegangen“) und die ganze Transaktion wird
+zurückgerollt – zwei gleichzeitig ausgestellte Rechnungen verkaufen dieselbe
+Anlage also nicht zweimal.
+
+**Storno des Eingangsbelegs:** Ein Beleg, dessen Anlage abgegangen ist,
+lässt sich erst nach dem Storno des Abgangs stornieren (Meldung nennt den
+Weg).
 
 **Vorschau und Bestätigung:** REST `POST /api/sales/assets/{id}/disposal/preview`
 (JSON) zeigt die Buchungen, gebucht wird nur über
@@ -1599,7 +1623,7 @@ EÜR-Zeile gefüllt (Marker `konto_abgang_v51`), ohne Änderungen des Nutzers zu
 | `anlage_abgang` | 2310 | 6895 | Restbuchwert der ausgeschiedenen Anlagegüter |
 | `anlage_afaa` | 4840 | 6230 | AfA auf bewegliche Wirtschaftsgüter |
 | `entnahme_gegenstand` | 8905 | 4605 | Veräußerung oder Entnahme von Anlagevermögen |
-| `anlage_entschaedigung` | 2742 | 4970 | – |
+| `anlage_entschaedigung` | 2742 | 4970 | Sonstige Betriebseinnahmen |
 
 SKR04 aus der GnuCash-Vorlage (Bezeichnungen dort; EÜR-Zeile und
 Prüfkennzeichen ergänzt). SKR03 nach der DATEV-Systematik in
@@ -2118,13 +2142,14 @@ anzeigen ist noch offen.
 38. ~~Rücknahme einer Einlagerung~~: „Wareneingang zurücknehmen“ mit Gegenbuchung (Nutzer, 19.12.2026). Rücknahme nach der Rechnung lässt WE/RE im Soll, bis eine Gutschrift oder „WE/RE ausgleichen“ es ausgleicht: Steuerberater prüft.
 39. Nachbuchen alter Wareneingänge: nur ausgewählte, „prüfen“ bei freigegebenen Belegen des Lieferanten ab dem Eingangstag. Ob Eingänge vor Einführung der Buchhaltung überhaupt nachgebucht werden sollen (Aufwand schon über die Rechnung gebucht): Nutzer und Steuerberater entscheiden je Fall.
 40. ~~Anlagevermögen~~: Buchungsfall `anlage`, Anlagenverzeichnis, „AfA buchen“ je Jahr, nur „Digitales Wirtschaftsgut, Nutzungsdauer 1 Jahr“ (Nutzer, 20.12.2026; v47). Steuerberater prüft: die Methode (BMF 26.02.2021/22.02.2022, volle AfA im Anschaffungsjahr), welche Güter darunter fallen, die Konten SKR03 0490/4830 (lokale Quelle nennt sie anders) und SKR04 0690/6220, die EÜR-Zeile „AfA auf bewegliche Wirtschaftsgüter“, die Bewertung einer Sacheinlage als Anlage (privater Kaufpreis, bei Einlage binnen drei Jahren nach Anschaffung ggf. fortgeführte Kosten, § 6 Abs. 1 Nr. 5 EStG).
-41. ~~Abgänge von Anlagen~~ (Verkauf, Verschrottung, Verlust/Defekt, Entnahme ins Privatvermögen): seit v51 (Nutzer, 21.12.2026; offene Punkte 46–50). Weiter offen: Lieferantengutschrift zu einer Anlage (Minderung der Anschaffungskosten), lineare AfA und Sammelposten: nicht umgesetzt (Nutzer, 20.12.2026: später). Bis dahin lehnt die Freigabe eine Gutschrift mit Buchungsfall `anlage` ab, ebenso eine Gutschrift (gleich welcher Fall), deren ursprünglicher Beleg als Anlage gebucht ist („Gutschrift zu Anlagevermögen noch nicht unterstützt, siehe PLAN.md“).
+41. ~~Abgänge von Anlagen~~ (Verkauf, Verschrottung, Verlust/Defekt, Entnahme ins Privatvermögen): seit v51 (Nutzer, 21.12.2026; offene Punkte 46–51). Weiter offen: Lieferantengutschrift zu einer Anlage (Minderung der Anschaffungskosten), lineare AfA und Sammelposten: nicht umgesetzt (Nutzer, 20.12.2026: später). Bis dahin lehnt die Freigabe eine Gutschrift mit Buchungsfall `anlage` ab, ebenso eine Gutschrift (gleich welcher Fall), deren ursprünglicher Beleg als Anlage gebucht ist („Gutschrift zu Anlagevermögen noch nicht unterstützt, siehe PLAN.md“).
 42. AfA in einem festgeschriebenen Jahr: der Lauf dieses Jahres wird abgelehnt; die AfA bucht der Lauf des ersten offenen Jahres danach (Hinweis „nachgeholt“). Ob eine so nachgeholte AfA steuerlich in diesem Jahr anzusetzen ist: Steuerberater prüft. Die AfA folgt dem Jahr der Anlagebuchung (Journaldatum), nicht dem Belegdatum – bei Rechnung im Dezember und Zahlung bzw. verschobener Freigabe im Januar also dem Folgejahr; ob das zum Zeitpunkt der Anschaffung (Lieferung) passt: Steuerberater prüft.
 43. Vorkasse (v49): Konten SKR03 1510 / SKR04 1180 „Geleistete Anzahlungen auf Vorräte“ (ohne Vorsteuer, Kleinunternehmer), Ausgabe in der EÜR im Monat der Zahlung auch ohne verrechneten Beleg (Stand am Ende des Auswertungszeitraums), Vorkasse für ein Anlagegut nur mit Kennzeichen `Anlage` keine Ausgabe (ohne Kennzeichen im Vorjahr gezahlt und im Folgejahr als Anlage verrechnet: Ausgabe im Zahlungsjahr und AfA – Hinweis), Zählen im Ergebnis je Projekt zum Verrechnungstag: Steuerberater prüft.
 44. Erhaltene Anzahlungen von Kunden (Vorauszahlung auf eine eigene Rechnung): weiter nicht gebucht.
 45. Vorkasse: Erstattet der Lieferant den nicht verbrauchten Rest einer Vorkasse, gibt es noch keine Buchung dafür (nur Storno der ganzen Vorkasse); die Bank-Vorschläge vergleichen die Bestellsumme brutto mit dem Regelsatz je Position, weil weder Bestellposition noch Lieferantenangebot einen Steuersatz speichern (eine 7-%-Position, z. B. Bücher, trifft nicht genau): Steuerberater prüft.
 46. Anlagenabgänge (v51): alle SKR03-Konten (8829 Erlöse aus Anlagenverkäufen, 2310 Anlagenabgänge/Restbuchwert, 4840 außerplanmäßige Abschreibung, 8905 Entnahme von Gegenständen, 2742 Versicherungsentschädigungen) sind nach der DATEV-Systematik gewählt und lokal nicht belegt (scka nennt 8700/8800 anders, GnuCash SKR03 hat sie nicht); SKR04 4849/6895/6230/4605/4970 aus der GnuCash-Vorlage, für die AfaA käme auch 6233 in Frage. Buchgewinn und Buchverlust trennt ElagER nicht (DATEV-Konten für Erlöse bei Buchgewinn/-verlust): Steuerberater prüft.
-47. Anlagenabgänge: EÜR-Zeilen „Veräußerung oder Entnahme von Anlagevermögen“ (Erlös, Teilwert) und „Restbuchwert der ausgeschiedenen Anlagegüter“ (Restbuchwert), die AfaA auf der Zeile der AfA, die Versicherungsentschädigung ohne Zeile (nur Bezeichnung, Zuordnung änderbar): Steuerberater prüft.
-48. Anlagenabgänge: volle AfA im Abgangsjahr bei `digital_1j` (auch bei Verkauf im Anschaffungsjahr), Bewertung der Entnahme mit dem eingegebenen Teilwert (§ 6 Abs. 1 Nr. 4 EStG) ohne Umsatzsteuer als Kleinunternehmer: Steuerberater prüft.
+47. Anlagenabgänge: EÜR-Zeilen „Veräußerung oder Entnahme von Anlagevermögen“ (Erlös, Teilwert), „Restbuchwert der ausgeschiedenen Anlagegüter“ (Restbuchwert), die AfaA auf der Zeile der AfA, die Versicherungsentschädigung unter „Sonstige Betriebseinnahmen“ (nur Bezeichnung, Zuordnung änderbar): Steuerberater prüft.
+48. Anlagenabgänge: volle AfA im Abgangsjahr bei `digital_1j` – **auch bei einem Abgang im Anschaffungsjahr bucht ElagER die AfA des ganzen Jahres** (nicht zeitanteilig, der Restbuchwert ist dann 0 €; bei Verkauf zählt der ganze Erlös als Einnahme), Bewertung der Entnahme mit dem eingegebenen Teilwert (§ 6 Abs. 1 Nr. 4 EStG) ohne Umsatzsteuer als Kleinunternehmer: Steuerberater prüft.
 49. Anlagenabgänge bei Regelbesteuerung: Verkauf und Entnahme mit Betrag werden abgelehnt (Umsatzsteuer, § 3 Abs. 1b UStG bei der Entnahme, bucht ElagER nicht). Ein direkter Verkauf bucht nur gegen Geld (Bank/Kasse/PayPal); auf Ziel verkauft wird über die Rechnung.
 50. `elager_rechnungpos.Anlage_ID` steht nicht in der Sperrliste der Rechnungspositionen; verbindlich ist die Zeile in `elager_anlage_abgang` (gesperrt). Offen, ob die Spalte bei einer Erweiterung der Sperr-Trigger mit aufgenommen wird.
+51. Kleinunternehmergrenze (§ 19 UStG): Verkäufe von Anlagegütern per Rechnung zählen nicht zum Umsatz der Grenzprüfung (§ 19 Abs. 2 UStG, Gesamtumsatz ohne Umsätze von Wirtschaftsgütern des Anlagevermögens); direkte Verkäufe und Entnahmen sind ohnehin keine Rechnungen und zählen nicht. Steuerberater prüft, ob die Grenze so richtig berechnet ist.

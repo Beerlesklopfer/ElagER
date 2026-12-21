@@ -17,6 +17,7 @@
   import { localToday } from '../lib/sales.js';
   import { liveDisposals } from '../lib/disposal.js';
   import DisposalDialog from './DisposalDialog.svelte';
+  import PdfPreview from './PdfPreview.svelte';
 
   let assets = $state(null);
   let jahr = $state(new Date().getFullYear());
@@ -48,6 +49,22 @@
     } catch (e) { fail(e); } finally { busy = false; }
   }
   const status = (s) => t(`assets.status.${s}`);
+
+  // the file of a disposal: fetched with the user's credentials (token auth), a PDF in
+  // the preview, anything else downloaded
+  let pdf = $state(null);
+  let pdfOpen = $state(false);
+  async function showFile(d) {
+    const path = `/sales/assets/disposals/${d.id}/file`;
+    if (/\.pdf$/i.test(d.datei_name ?? '')) { pdf = { path, name: d.datei_name }; pdfOpen = true; return; }
+    try {
+      const b = await (await api.raw(path)).blob();
+      const url = URL.createObjectURL(b);
+      const el = document.createElement('a');
+      el.href = url; el.download = d.datei_name || `abgang-${d.id}`; el.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) { fail(e); }
+  }
 
   let disposing = $state(null);
   let disposalOpen = $state(false);
@@ -89,7 +106,7 @@
                   <div class="small">
                     {d.art_text} {date(d.am)}{#if d.betrag != null} · {euro(d.betrag)}{/if}{#if d.entschaedigung != null} · {t('disposal.compensation_short')} {euro(d.entschaedigung)}{/if}
                     {#if d.rechnung_nr}· <a class="mono" href={`#/sales/${d.rechnung_id}`}>{d.rechnung_nr}</a>{:else if d.belegnr}· <span class="mono">{d.belegnr}</span>{/if}
-                    {#if d.datei_name}· <a href={`/api/sales/assets/disposals/${d.id}/file`} target="_blank" rel="noopener">{d.datei_name}</a>{/if}
+                    {#if d.datei_name}· <button type="button" class="link" onclick={() => showFile(d)}>{d.datei_name}</button>{/if}
                     {#if d.grund}<div class="muted">{d.grund}</div>{/if}
                   </div>
                 {/each}
@@ -152,6 +169,7 @@
 </section>
 
 <DisposalDialog bind:open={disposalOpen} asset={disposing} onbooked={load} />
+{#if pdf}<PdfPreview bind:open={pdfOpen} path={pdf.path} filename={pdf.name} title={pdf.name} />{/if}
 
 <style>
   .bar { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; }
@@ -162,6 +180,7 @@
   .num { text-align: right; }
   .gone td { color: var(--ink-2); }
   .actions { white-space: nowrap; }
+  .link { background: none; border: 0; padding: 0; color: var(--link, inherit); text-decoration: underline; cursor: pointer; font: inherit; }
   .warn { color: var(--amber-ink, #8a5a00); }
   .muted { color: var(--ink-2); }
   h3 { margin: var(--s4) 0 var(--s1); }

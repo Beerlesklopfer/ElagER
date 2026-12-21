@@ -891,7 +891,7 @@ SKR04;4949;Verrechnete sonstige Sachbezüge ohne Umsatzsteuer;ertrag;4;;gnucash
 SKR04;4950;Sonstige betriebliche Erträge;ertrag;4;;scka
 SKR04;4955;Nicht steuerbare Umsätze;ertrag;4;;scka
 SKR04;4960;Periodenfremde Erträge;ertrag;4;;gnucash
-SKR04;4970;Versicherungsentschädigungen;ertrag;4;;gnucash;1
+SKR04;4970;Versicherungsentschädigungen;ertrag;4;Sonstige Betriebseinnahmen;gnucash;1
 SKR04;4972;Erstattungen Aufwendungsausgleichsgesetz;ertrag;4;;gnucash
 SKR04;4975;Investitionszuschüsse;ertrag;4;;gnucash
 SKR04;4980;Investitionszulagen;ertrag;4;;gnucash

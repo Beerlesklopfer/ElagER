@@ -154,7 +154,7 @@ SKR03;2500;Außerordentliche Aufwendungen;aufwand;2;;scka
 SKR03;2600;Steuern vom Einkommen und Ertrag;aufwand;2;;scka
 SKR03;2650;Körperschaftsteuer;aufwand;2;;scka
 SKR03;2700;Sonstige Zinsen und ähnliche Erträge;ertrag;2;;scka
-SKR03;2742;Versicherungsentschädigungen und Schadenersatzleistungen;ertrag;2;;elager;1
+SKR03;2742;Versicherungsentschädigungen und Schadenersatzleistungen;ertrag;2;Sonstige Betriebseinnahmen;elager;1
 SKR03;3000;Roh-, Hilfs- und Betriebsstoffe;aufwand;3;;scka
 SKR03;3100;Fremdleistungen;aufwand;3;Bezogene Fremdleistungen;elager
 SKR03;3120;Bauleistungen eines im Inland ansässigen Unternehmers 19% Vorsteuer und 19% Umsatzsteuer;aufwand;3;;scka

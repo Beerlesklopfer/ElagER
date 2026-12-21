@@ -2978,6 +2978,7 @@ export default {
   'disposal.teilwert': "Teilwert (fair value)",
   'disposal.compensation': "Compensation (insurance)",
   'disposal.compensation_short': "Compensation",
+  'disposal.compensation_date': "Compensation received on (empty: day of disposal)",
   'disposal.reason': "Reason / remark",
   'disposal.reason_required': "Reason (required: theft, loss, defect …)",
   'disposal.need_reason': "A loss/defect needs a reason",

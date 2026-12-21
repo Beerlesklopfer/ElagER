@@ -132,6 +132,10 @@ pub struct Input {
     pub betrag: Option<Decimal>,
     /// verlust: compensation received (insurance)
     pub entschaedigung: Option<Decimal>,
+    /// verlust: day the compensation was received (default the day of the
+    /// disposal; not before it, not in the future, not in a locked period)
+    #[serde(default)]
+    pub entschaedigung_am: Option<NaiveDate>,
     /// money account of a direct sale or a compensation: bank (default), kasse, paypal
     pub konto: Option<String>,
     /// own bank account (`elager_bankkonto`); default the standard account
@@ -151,6 +155,9 @@ pub struct PlannedBooking {
     /// after booking
     #[serde(skip_serializing_if = "Option::is_none")]
     pub buchungsnr: Option<String>,
+    /// booking day when it differs from the disposal's (a compensation received later)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub belegdatum: Option<NaiveDate>,
     #[serde(skip)]
     bankkonto_id: Option<i64>,
 }
@@ -174,6 +181,9 @@ pub struct Plan {
     /// proceeds (verkauf) or Teilwert (entnahme)
     pub betrag: Option<Decimal>,
     pub entschaedigung: Option<Decimal>,
+    /// day of the compensation booking
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entschaedigung_am: Option<NaiveDate>,
     /// bank | kasse | paypal | forderung (by invoice)
     pub konto: Option<String>,
     pub grund: Option<String>,
@@ -313,11 +323,46 @@ enum Source<'a> {
 }
 
 /// The asset under lock (or not), with its depreciation.
+///
+/// Under lock the status is taken from a locking read: MySQL/MariaDB
+/// (REPEATABLE READ) answer a plain read from the snapshot of the
+/// transaction's first read, which may predate a disposal or AfA committed
+/// while this transaction waited for the lock. The AfA rows and their
+/// reversals are compared with a locking read too; a difference means the
+/// asset changed meanwhile (refused, try again).
 async fn asset_tx(tx: &mut Tx, id: i64, lock: bool) -> Result<Asset> {
+    let mut current = None;
     if lock && tx.backend != crate::db::Backend::Sqlite {
-        tx.query(&format!("SELECT ID FROM {} WHERE ID = ?{}", fixedassets::TABLE, lock_suffix(tx.backend)), &[Value::Int(id)]).await?;
+        let suffix = lock_suffix(tx.backend);
+        current = tx
+            .query_one(&format!("SELECT Status, Abgang_Am FROM {} WHERE ID = ?{suffix}", fixedassets::TABLE), &[Value::Int(id)])
+            .await?
+            .map(|r| (text(&r, "status"), super::invoice::date(&r, "abgang_am")));
     }
-    fixedassets::assets_tx(tx, false, false).await?.into_iter().find(|a| a.id == id).ok_or_else(|| not_found(format!("Anlage {id} nicht gefunden")))
+    let mut a = fixedassets::assets_tx(tx, false, false).await?.into_iter().find(|a| a.id == id).ok_or_else(|| not_found(format!("Anlage {id} nicht gefunden")))?;
+    if let Some((status, abgang_am)) = current {
+        a.status = status;
+        a.abgang_am = abgang_am;
+    }
+    if lock && tx.backend == crate::db::Backend::MySql {
+        let suffix = lock_suffix(tx.backend);
+        let afa: Vec<i64> = tx
+            .query(&format!("SELECT Buchung_ID FROM {} WHERE Anlage_ID = ?{suffix}", fixedassets::AFA_TABLE), &[Value::Int(id)])
+            .await?
+            .iter()
+            .filter_map(|r| r.int("buchung_id"))
+            .collect();
+        let mut reversed = 0usize;
+        if !afa.is_empty() {
+            let marks = afa.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+            let p: Vec<Value> = afa.iter().copied().map(Value::Int).collect();
+            reversed = tx.query(&format!("SELECT ID FROM {} WHERE Storno_Von_ID IN ({marks}){suffix}", journal::TABLE), &p).await?.len();
+        }
+        if afa.len() != a.afa.len() || reversed != a.afa.iter().filter(|x| x.storniert).count() {
+            return Err(conflict(format!("Anlage {} wurde gerade geändert (AfA) – bitte erneut versuchen", shown(&a))));
+        }
+    }
+    Ok(a)
 }
 
 fn shown(a: &Asset) -> String {
@@ -400,6 +445,28 @@ async fn plan_tx(tx: &mut Tx, id: i64, input: &Input, src: Source<'_>, lock: boo
     if entschaedigung.is_some() && art != LOSS {
         return Err(invalid("Eine Entschädigung gibt es nur bei Verlust/Defekt"));
     }
+    // the compensation is booked on the day it is received
+    let entschaedigung_am = match (entschaedigung, input.entschaedigung_am) {
+        (None, Some(_)) => return Err(invalid("Datum der Entschädigung nur mit einer Entschädigung angeben")),
+        (None, None) => None,
+        (Some(_), None) => Some(am),
+        (Some(_), Some(e)) => {
+            if e < am {
+                return Err(invalid(format!(
+                    "Datum der Entschädigung {} liegt vor dem Abgang am {}",
+                    super::einvoice::de_date(e),
+                    super::einvoice::de_date(am)
+                )));
+            }
+            if e > today {
+                return Err(invalid(format!("Datum der Entschädigung {} liegt in der Zukunft", super::einvoice::de_date(e))));
+            }
+            if e != am {
+                journal::check_open_period(tx, e).await?;
+            }
+            Some(e)
+        }
+    };
     if !money_wanted && (input.konto.as_deref().is_some_and(|k| !k.trim().is_empty()) || input.bankkonto_id.is_some()) && matches!(src, Source::Direct) {
         return Err(invalid(match art {
             LOSS => "Zahlungskonto nur mit einer Entschädigung angeben",
@@ -428,6 +495,19 @@ async fn plan_tx(tx: &mut Tx, id: i64, input: &Input, src: Source<'_>, lock: boo
     }
 
     let acc = Accounts::of_chart(tx, &a.kontenrahmen).await?;
+    if let Source::Invoice(nr) = src {
+        // the invoice books its revenue in the company's chart of the day, the write-off in the asset's
+        let chart = Accounts::on(tx, am).await?.chart;
+        if chart != a.kontenrahmen {
+            return Err(invalid(format!(
+                "Rechnung {nr}: Anlage {} ist im Kontenrahmen {} gebucht, die Rechnung am {} im {} – Verkauf über die Rechnung nicht möglich; den Abgang direkt buchen (Anlagenverzeichnis → Abgang) und die Rechnungsposition ohne Anlagegut stellen",
+                shown(&a),
+                a.kontenrahmen,
+                super::einvoice::de_date(am),
+                chart
+            )));
+        }
+    }
     let mut hinweise = Vec::new();
     // the depreciation: earlier years must be booked, the disposal year's goes with it
     let (afa_jahr, afa) = match fixedassets::due_tx(tx, &a, am.year(), am).await? {
@@ -448,6 +528,7 @@ async fn plan_tx(tx: &mut Tx, id: i64, input: &Input, src: Source<'_>, lock: boo
                 buchungsfall: fixedassets::AFA_CASE.into(),
                 text: format!("AfA {} {} (Abgang)", am.year(), a.bezeichnung),
                 buchungsnr: None,
+                belegdatum: None,
                 bankkonto_id: None,
             };
             (Some(am.year()), Some(b))
@@ -459,7 +540,7 @@ async fn plan_tx(tx: &mut Tx, id: i64, input: &Input, src: Source<'_>, lock: boo
     }
     let mut buchungen = Vec::new();
     let mut add = |soll: String, haben: String, betrag: Decimal, case: &str, text: String, bk: Option<i64>| {
-        buchungen.push(PlannedBooking { soll_konto: soll, haben_konto: haben, betrag: m2(betrag), buchungsfall: case.into(), text, buchungsnr: None, bankkonto_id: bk });
+        buchungen.push(PlannedBooking { soll_konto: soll, haben_konto: haben, betrag: m2(betrag), buchungsfall: case.into(), text, buchungsnr: None, belegdatum: None, bankkonto_id: bk });
     };
     let money = |own: &Option<String>| -> Result<String> { acc.payment(own.as_deref().unwrap_or(journal::BANK), bankkonto_id) };
     match art {
@@ -482,6 +563,9 @@ async fn plan_tx(tx: &mut Tx, id: i64, input: &Input, src: Source<'_>, lock: boo
             }
             if let Some(e) = entschaedigung {
                 add(money(&konto)?, acc.get(CASE_COMPENSATION)?, e, CASE_COMPENSATION, format!("Entschädigung {}", a.bezeichnung), bankkonto_id);
+                if let (Some(last), Some(day)) = (buchungen.last_mut(), entschaedigung_am.filter(|d| *d != am)) {
+                    last.belegdatum = Some(day);
+                }
             }
         }
         WITHDRAWAL => {
@@ -519,6 +603,7 @@ async fn plan_tx(tx: &mut Tx, id: i64, input: &Input, src: Source<'_>, lock: boo
         restbuchwert: rbw,
         betrag,
         entschaedigung,
+        entschaedigung_am,
         konto,
         grund,
         buchungen,
@@ -551,7 +636,7 @@ async fn write_tx(tx: &mut Tx, actor: &Actor, p: &mut Plan, belegnr: Option<&str
     let (mut write_off, mut other) = (None, None);
     for b in &mut p.buchungen {
         let post = Post {
-            belegdatum: p.am,
+            belegdatum: b.belegdatum.unwrap_or(p.am),
             soll: b.soll_konto.clone(),
             haben: b.haben_konto.clone(),
             kontenrahmen: p.kontenrahmen.clone(),
@@ -619,11 +704,17 @@ async fn write_tx(tx: &mut Tx, actor: &Actor, p: &mut Plan, belegnr: Option<&str
         ],
     )
     .await?;
-    tx.execute(
-        &format!("UPDATE {} SET Status = ?, Abgang_Am = ? WHERE ID = ? AND Status = ?", fixedassets::TABLE),
-        &[Value::Text(DISPOSED.into()), Value::Date(p.am), Value::Int(p.anlage_id), Value::Text(ACTIVE.into())],
-    )
-    .await?;
+    let n = tx
+        .execute(
+            &format!("UPDATE {} SET Status = ?, Abgang_Am = ? WHERE ID = ? AND Status = ?", fixedassets::TABLE),
+            &[Value::Text(DISPOSED.into()), Value::Date(p.am), Value::Int(p.anlage_id), Value::Text(ACTIVE.into())],
+        )
+        .await?
+        .rows_affected;
+    // the guard against a disposal committed meanwhile (the whole transaction rolls back)
+    if n != 1 {
+        return Err(conflict(format!("Anlage {} ist inzwischen abgegangen oder nicht mehr aktiv – nichts gebucht", p.bezeichnung)));
+    }
     p.abgang_id = Some(id);
     p.belegnr = doc;
     Ok(id)
@@ -778,21 +869,29 @@ async fn open_bookings(tx: &mut Tx, d: &Disposal) -> Result<Vec<Booking>> {
 /// Reverses disposal `id` on `am`: mirrors its open bookings, notes the
 /// reversal, sets the asset `aktiv` again (no checks of the caller's kind).
 pub(crate) async fn revert_tx(tx: &mut Tx, actor: &Actor, id: i64, am: NaiveDate) -> Result<Disposal> {
-    tx.query(&format!("SELECT ID FROM {TABLE} WHERE ID = ?{}", lock_suffix(tx.backend)), &[Value::Int(id)]).await?;
+    // a locking read: MySQL/MariaDB answer a plain read from the transaction's snapshot
+    let locked = tx.query_one(&format!("SELECT Storno_Am FROM {TABLE} WHERE ID = ?{}", lock_suffix(tx.backend)), &[Value::Int(id)]).await?;
     let d = one_tx(tx, id).await?;
-    if d.storno_am.is_some() {
+    if d.storno_am.is_some() || locked.as_ref().and_then(|r| super::invoice::date(r, "storno_am")).is_some() {
         return Err(conflict(format!("Anlagenabgang {id} ist schon storniert")));
     }
     for b in open_bookings(tx, &d).await? {
         let text = format!("Storno {} Anlagenabgang", b.buchungsnr);
-        super::ledger::mirror_tx(tx, actor, &b, am, text).await?;
+        // a compensation booked after the reversal day is mirrored on its own day
+        let day = b.belegdatum.filter(|d| *d > am).unwrap_or(am);
+        super::ledger::mirror_tx(tx, actor, &b, day, text).await?;
     }
     tx.execute(&format!("UPDATE {TABLE} SET Storno_Am = ?, Storno_Von = ? WHERE ID = ?"), &[Value::Date(am), opt_text(&actor.user), Value::Int(id)]).await?;
-    tx.execute(
-        &format!("UPDATE {} SET Status = ?, Abgang_Am = NULL WHERE ID = ? AND Status = ?", fixedassets::TABLE),
-        &[Value::Text(ACTIVE.into()), Value::Int(d.anlage_id), Value::Text(DISPOSED.into())],
-    )
-    .await?;
+    let n = tx
+        .execute(
+            &format!("UPDATE {} SET Status = ?, Abgang_Am = NULL WHERE ID = ? AND Status = ?", fixedassets::TABLE),
+            &[Value::Text(ACTIVE.into()), Value::Int(d.anlage_id), Value::Text(DISPOSED.into())],
+        )
+        .await?
+        .rows_affected;
+    if n != 1 {
+        return Err(conflict(format!("Anlagenabgang {id}: die Anlage ist inzwischen nicht mehr abgegangen – nichts storniert")));
+    }
     one_tx(tx, id).await
 }
 

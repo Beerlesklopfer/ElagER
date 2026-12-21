@@ -2932,6 +2932,7 @@ export default {
   'disposal.teilwert': "Valor parcial (Teilwert)",
   'disposal.compensation': "Indemnização (seguro)",
   'disposal.compensation_short': "Indemnização",
+  'disposal.compensation_date': "Indemnização recebida em (vazio: dia da baixa)",
   'disposal.reason': "Motivo / observação",
   'disposal.reason_required': "Motivo (obrigatório: roubo, perda, defeito …)",
   'disposal.need_reason': "Uma perda/um defeito exige um motivo",

@@ -30,6 +30,12 @@ test('a loss needs a reason, the compensation is optional', () => {
   const e = disposalBody({ art: 'verlust', grund: 'Defekt', entschaedigung: '80', konto: 'paypal' }, decInput);
   assert.equal(e.entschaedigung, '80');
   assert.equal(e.konto, 'paypal');
+  const later = disposalBody({ art: 'verlust', am: '2026-12-01', grund: 'Defekt', entschaedigung: '80', entschaedigung_am: '2026-12-15' }, decInput);
+  assert.equal(later.entschaedigung_am, '2026-12-15');
+  const same = disposalBody({ art: 'verlust', am: '2026-12-01', grund: 'Defekt', entschaedigung: '80', entschaedigung_am: '2026-12-01' }, decInput);
+  assert.ok(!('entschaedigung_am' in same));
+  const none = disposalBody({ art: 'verlust', am: '2026-12-01', grund: 'Defekt', entschaedigung: '', entschaedigung_am: '2026-12-15' }, decInput);
+  assert.ok(!('entschaedigung_am' in none), 'no date without compensation');
 });
 
 test('a withdrawal needs the Teilwert and no money account', () => {

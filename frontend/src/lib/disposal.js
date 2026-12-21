@@ -12,7 +12,7 @@ export const takesAmount = (art) => art === 'verkauf' || art === 'entnahme';
 export const takesMoney = (art, f = {}) => art === 'verkauf' || (art === 'verlust' && String(f.entschaedigung ?? '').trim() !== '');
 
 /**
- * The JSON of `disposal::Input` from the form `f` ({ art, am, betrag, entschaedigung,
+ * The JSON of `disposal::Input` from the form `f` ({ art, am, betrag, entschaedigung, entschaedigung_am,
  * konto, bankkonto_id, grund }); `dec` turns German input into a decimal string or null.
  * Returns null when an amount is unreadable or negative, or a required field is missing
  * (entnahme: Teilwert; verlust: reason).
@@ -37,7 +37,11 @@ export function disposalBody(f, dec) {
     if (!grund) return null;
     const e = amount(f.entschaedigung);
     if (!e.ok) return null;
-    if (e.v !== null) out.entschaedigung = e.v;
+    if (e.v !== null) {
+      out.entschaedigung = e.v;
+      // booked on the day it was received (default the day of the disposal)
+      if (f.entschaedigung_am && f.entschaedigung_am !== f.am) out.entschaedigung_am = f.entschaedigung_am;
+    }
   }
   if (takesMoney(f.art, f)) {
     out.konto = f.konto || 'bank';

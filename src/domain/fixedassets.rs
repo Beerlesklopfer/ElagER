@@ -175,10 +175,16 @@ pub(crate) async fn on_cancel_tx(tx: &mut Tx, eingangsbeleg_id: i64, belegnr: &s
     if !available(&tx.schema) {
         return Ok(());
     }
-    let Some(r) = tx.query_one(&format!("SELECT ID FROM {TABLE} WHERE Eingangsbeleg_ID = ?{}", lock_suffix(tx.backend)), &[Value::Int(eingangsbeleg_id)]).await? else {
+    let Some(r) = tx.query_one(&format!("SELECT ID, Status, Bezeichnung FROM {TABLE} WHERE Eingangsbeleg_ID = ?{}", lock_suffix(tx.backend)), &[Value::Int(eingangsbeleg_id)]).await? else {
         return Ok(());
     };
     let id = r.int("id").ok_or_else(|| anyhow!("Anlage ohne ID"))?;
+    if text(&r, "status") == DISPOSED {
+        return Err(conflict(format!(
+            "Eingangsbeleg {belegnr} ist die Anlage „{}“, die abgegangen ist: zuerst den Abgang stornieren (Anlagenverzeichnis → Abgang stornieren, bei Verkauf per Rechnung die Rechnung), dann die AfA, dann den Beleg",
+            text(&r, "bezeichnung")
+        )));
+    }
     let booked: Vec<String> = afa_rows(tx, Some(id)).await?.into_iter().filter(|a| !a.storniert).map(|a| a.buchungsnr).collect();
     if !booked.is_empty() {
         return Err(conflict(format!(

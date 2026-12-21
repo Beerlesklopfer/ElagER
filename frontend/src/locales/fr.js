@@ -2932,6 +2932,7 @@ export default {
   'disposal.teilwert': "Valeur partielle (Teilwert)",
   'disposal.compensation': "Indemnité (assurance)",
   'disposal.compensation_short': "Indemnité",
+  'disposal.compensation_date': "Indemnité reçue le (vide : jour de la sortie)",
   'disposal.reason': "Motif / remarque",
   'disposal.reason_required': "Motif (obligatoire : vol, perte, défaut …)",
   'disposal.need_reason': "Une perte/un défaut exige un motif",

@@ -709,7 +709,7 @@ async fn load(tx: &mut Tx, ext: &Ext, id: i64) -> Result<Invoice> {
                 }
                 if kleinunternehmer {
                     let t = einvoice::totals(&doc.positionen, true);
-                    match turnover_check(tx, today, t.netto).await {
+                    match turnover_check(tx, today, t.netto - asset_net(&pos)).await {
                         Ok(w) => warnungen.extend(w),
                         Err(e) => pruefung.push(e.to_string()),
                     }
@@ -1397,7 +1397,11 @@ pub async fn delete_draft(db: &Db, actor: &Actor, id: i64) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 /// Sum of the issued small-business invoices (net, cancellations negative) of `year`.
-async fn turnover(tx: &mut Tx, year: i32) -> Result<Decimal> {
+pub(crate) async fn turnover(tx: &mut Tx, year: i32) -> Result<Decimal> {
+    let range = [
+        Value::Date(NaiveDate::from_ymd_opt(year, 1, 1).expect("valid year")),
+        Value::Date(NaiveDate::from_ymd_opt(year, 12, 31).expect("valid year")),
+    ];
     let r = tx
         .query_one(
             &format!(
@@ -1405,13 +1409,49 @@ async fn turnover(tx: &mut Tx, year: i32) -> Result<Decimal> {
                  AND Datum >= ? AND Datum <= ?",
                 decimal::text(tx.backend, "SUM(Summe_Netto)")
             ),
-            &[
-                Value::Date(NaiveDate::from_ymd_opt(year, 1, 1).expect("valid year")),
-                Value::Date(NaiveDate::from_ymd_opt(year, 12, 31).expect("valid year")),
-            ],
+            &range,
         )
         .await?;
-    Ok(r.as_ref().map(|r| dec(r, "s")).transpose()?.flatten().unwrap_or_default())
+    let all = r.as_ref().map(|r| dec(r, "s")).transpose()?.flatten().unwrap_or_default();
+    Ok(all - asset_sales(tx, &range).await?)
+}
+
+/// The net amount of fixed-asset sales on the invoices of `range` (v51):
+/// lines with `Anlage_ID`, less those of cancelled originals (a cancellation's
+/// lines carry no `Anlage_ID`; its original's are found by `Bezug_ID`). Sales
+/// of fixed assets do not count towards the small-business turnover
+/// (§ 19 Abs. 2 UStG: Gesamtumsatz without the sale of fixed assets –
+/// Steuerberater prüft).
+async fn asset_sales(tx: &mut Tx, range: &[Value; 2]) -> Result<Decimal> {
+    if !super::disposal::has_line_column(&tx.schema) {
+        return Ok(Decimal::ZERO);
+    }
+    let sum = decimal::text(tx.backend, "SUM(p.Netto)");
+    let sold = tx
+        .query_one(
+            &format!(
+                "SELECT {sum} AS s FROM elager_rechnungpos p JOIN elager_rechnung r ON r.ID = p.Rechnung_ID \
+                 WHERE p.Anlage_ID IS NOT NULL AND r.Art <> 'Storno' AND r.Status <> 'Entwurf' AND r.Kleinunternehmer = 1 AND r.Datum >= ? AND r.Datum <= ?"
+            ),
+            range,
+        )
+        .await?;
+    let undone = tx
+        .query_one(
+            &format!(
+                "SELECT {sum} AS s FROM elager_rechnung s JOIN elager_rechnungpos p ON p.Rechnung_ID = s.Bezug_ID \
+                 WHERE p.Anlage_ID IS NOT NULL AND s.Art = 'Storno' AND s.Status <> 'Entwurf' AND s.Kleinunternehmer = 1 AND s.Datum >= ? AND s.Datum <= ?"
+            ),
+            range,
+        )
+        .await?;
+    let get = |r: Option<Row>| -> Result<Decimal> { Ok(r.as_ref().map(|r| dec(r, "s")).transpose()?.flatten().unwrap_or_default()) };
+    Ok(get(sold)? - get(undone)?)
+}
+
+/// The net amount of the lines of an invoice that sell fixed assets (v51).
+pub(crate) fn asset_net(lines: &[InvoiceLine]) -> Decimal {
+    lines.iter().filter(|l| l.anlage_id.is_some()).map(|l| einvoice::round2(l.menge * l.einzelpreis)).sum()
 }
 
 /// Warnings near the limits; an error when this invoice (`amount` net) would
@@ -1640,7 +1680,8 @@ async fn issue_in_tx(tx: &mut Tx, ext: &Ext, store: &Store, actor: &Actor, id: i
     }
     let t = einvoice::totals(&probe.positionen, small);
     if small && !storno {
-        warnungen.extend(turnover_check(tx, today, t.netto).await?);
+        // sales of fixed assets do not count (§ 19 Abs. 2 UStG; Steuerberater prüft)
+        warnungen.extend(turnover_check(tx, today, t.netto - asset_net(&pos)).await?);
     }
     // the journal (J1): the account mapping must hold every account of the
     // issue booking – checked before a number is taken

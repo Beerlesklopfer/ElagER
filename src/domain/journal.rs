@@ -667,7 +667,7 @@ pub(crate) async fn sync_invoice(tx: &mut Tx, actor: &Actor, id: i64) -> Result<
         let lines: Vec<einvoice::Line> = stored.iter().map(invoice::InvoiceLine::to_line).collect();
         let t = einvoice::totals(&lines, small);
         // lines selling a fixed asset (v51): their amount on anlage_erloes
-        let asset_net: Decimal = stored.iter().filter(|l| l.anlage_id.is_some()).map(|l| einvoice::round2(l.menge * l.einzelpreis)).sum();
+        let asset_net = invoice::asset_net(&stored);
         if let Some(stored) = dec(&h, "summe_brutto")? {
             if einvoice::round2(stored) != t.brutto {
                 return Err(anyhow!("Rechnung {nummer}: Summe der Positionen {} weicht vom Rechnungsbetrag {} ab – nicht gebucht", t.brutto, stored));
