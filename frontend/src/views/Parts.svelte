@@ -14,8 +14,9 @@
   import Photo from '../components/Photo.svelte';
   import PartPopup from '../components/PartPopup.svelte';
   import FormDialog from '../components/FormDialog.svelte';
-  import DigikeySearch from '../components/DigikeySearch.svelte';
-  import { loadShops, digikeyReady } from '../lib/shops.svelte.js';
+  import ShopSearch from '../components/ShopSearch.svelte';
+  import { productKey } from '../lib/shops.js';
+  import { loadShops, readyShops, shopName } from '../lib/shops.svelte.js';
 
   let tree = $state([]);
   let typ = $state(null);
@@ -27,21 +28,24 @@
   /** name proposed for a new part (#/parts?new=<name>, e.g. from code reading) */
   let newName = $state('');
   let timer;
-  // the new-part dialog: its start values and, with DigiKey, the product taken over
+  // the new-part dialog: its start values and, with DigiKey or Mouser, the product taken over
   let newValues = $state({});
   let newInputs = $state.raw({});
   let dkOn = $state(false);
+  /** the shop searched in the new-part dialog (digikey, mouser) */
+  let dkShop = $state('');
   let dkProduct = $state(null);
   let dkOpts = $state({ create_variant: true, datasheet: true, photo: true, create_manufacturer: false });
   function openNew(name = '') {
     newValues = { tree_typ_id: typ, bezeichnung: name || undefined };
     newInputs = { ...newValues };
     dkOn = false;
+    dkShop = '';
     dkProduct = null;
     newOpen = true;
   }
   $effect(() => { loadShops(); });
-  // a DigiKey hit fills name and description (nothing is saved before "Speichern")
+  // a shop's hit fills name and description (nothing is saved before "Speichern")
   function dkPick(p) {
     dkProduct = p;
     const desc = [p.description, p.detailed_description].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join('\n');
@@ -103,12 +107,13 @@
       r = await api.post('/parts', v);
       toast(t('parts.created'));
     } catch (e) { fail(e); throw e; }
-    // the part exists: what DigiKey brings is added, failures are only reported
+    // the part exists: what the shop brings is added, failures are only reported
     const o = dkProduct ? dkOpts : null;
     if (o && (o.create_variant || o.datasheet || o.photo)) {
       try {
-        const a = await api.post('/shops/digikey/adopt', { part_id: r.id, order_no: dkProduct.suggestion?.order_no ?? dkProduct.mpn, ...o });
-        toast(t('shops.adopted'));
+        const shop = dkProduct.shop ?? dkShop;
+        const a = await api.post(`/shops/${encodeURIComponent(shop)}/adopt`, { part_id: r.id, order_no: dkProduct.suggestion?.order_no ?? (shop === 'mouser' ? dkProduct.variations?.[0]?.order_no : null) ?? dkProduct.mpn, ...o });
+        toast(t('shops.adopted', { shop: shopName(shop) }));
         if (a.warnings?.length) fail(new Error(a.warnings.join('\n')));
       } catch (e) { fail(e); }
     }
@@ -162,7 +167,7 @@
   title={t('parts.new')}
   values={newValues}
   oninput={(v) => (newInputs = v)}
-  extra={digikeyReady() ? dkExtra : null}
+  extra={readyShops().length ? dkExtra : null}
   fields={[
     { key: 'bezeichnung', label: t('common.name'), required: true, wide: true },
     { key: 'tree_typ_id', label: t('parts.type'), type: 'select', options: lookups.types, numeric: true, required: true, always: true, wide: true, add: newType, addLabel: t('types.new') },
@@ -175,9 +180,13 @@
 {#snippet dkExtra()}
   <div class="dk">
     {#if !dkOn}
-      <button class="btn small" type="button" onclick={() => (dkOn = true)} title={t('shops.limit_hint')}>{t('shops.from_digikey')}</button>
+      <div class="row">
+        {#each readyShops() as s (s.id)}
+          <button class="btn small" type="button" onclick={() => { dkShop = s.id; dkOn = true; }} title={t('shops.limit_hint', { shop: s.name })}>{t('shops.from_shop', { shop: s.name })}</button>
+        {/each}
+      </div>
     {:else}
-      <DigikeySearch query={newInputs.bezeichnung ?? ''} onpick={dkPick} picked={dkProduct?.mpn} pickLabel={t('shops.take')} />
+      {#key dkShop}<ShopSearch shop={dkShop} query={newInputs.bezeichnung ?? ''} onpick={dkPick} picked={dkProduct ? productKey(dkProduct) : null} pickLabel={t('shops.take')} />{/key}
       {#if dkProduct}
         <p class="small">{t('shops.taken', { mpn: dkProduct.mpn, manufacturer: dkProduct.manufacturer ?? '–' })}</p>
         <div class="dkopts">

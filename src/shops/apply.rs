@@ -13,15 +13,16 @@
 //!   number, package and SMD, the datasheet as file and the product picture.
 //!
 //! The shop's stock is shown and reported, not stored: EleLa has no column
-//! for it. Downloads (datasheet, picture) take only the addresses DigiKey
+//! for it. Offers are stored only in euro (net, [`super::OFFER_CURRENCY`]): a
+//! product priced in another currency is shown, but neither taken over nor
+//! refreshed. Downloads (datasheet, picture) take only the addresses the shop
 //! returns, never internal addresses, within the limits of the datasheet and
 //! picture code.
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use super::digikey::Client;
-use super::{all_offer_values, default_variation, offer_values, unit_price_at, variation, OfferValues, Product};
+use super::{all_offer_values, default_variation, offer_values, unit_price_at, variation, OfferValues, Product, ShopClient, OFFER_CURRENCY};
 use crate::db::{Db, RowExt, Value};
 use crate::domain::{invalid, not_found, Actor, DomainError};
 
@@ -29,6 +30,7 @@ use crate::domain::{invalid, not_found, Actor, DomainError};
 fn supplier_names(shop: &str) -> &'static [&'static str] {
     match shop {
         "digikey" => &["digikey", "digikeyelectronics", "digikeycorporation"],
+        "mouser" => &["mouser", "mouserelectronics", "mouserelectronicsinc"],
         _ => &[],
     }
 }
@@ -84,6 +86,7 @@ pub async fn find_supplier(db: &Db, shop: &str) -> Result<Option<i64>> {
 pub async fn create_supplier(db: &Db, actor: &Actor, shop: &str) -> Result<i64> {
     let (name, firma, internet) = match shop {
         "digikey" => ("DigiKey", "DigiKey Electronics", "https://www.digikey.de/de/products/result?keywords=<BESTELLNR>"),
+        "mouser" => ("Mouser", "Mouser Electronics", "https://www.mouser.de/c/?q=<BESTELLNR>"),
         _ => return Err(invalid(format!("Für {shop} legt ElagER keine Adresse an"))),
     };
     let d = crate::data! {"bezeichnung" => name, "firma" => firma, "internet" => internet, "lieferant" => 1};
@@ -140,7 +143,7 @@ async fn find_package(db: &Db, p: &Product) -> Result<Option<i64>> {
 #[derive(Debug, Clone, Deserialize)]
 pub struct OfferRequest {
     pub variant_id: i64,
-    /// the shop's product number (DigiKey: of the packaging to order)
+    /// the shop's product number (DigiKey: of the packaging to order; Mouser: Mouser part number)
     pub order_no: String,
     /// pieces of the price break (default: the proposal)
     pub break_qty: Option<i64>,
@@ -227,13 +230,15 @@ async fn save_offer(db: &Db, actor: &Actor, part_id: i64, variant_id: i64, suppl
 }
 
 /// Creates (or updates) the supplier offer of a variant from the shop's product.
-pub async fn create_offer(db: &Db, actor: &Actor, client: &Client, req: &OfferRequest) -> Result<OfferResult> {
+pub async fn create_offer<C: ShopClient>(db: &Db, actor: &Actor, client: &C, req: &OfferRequest) -> Result<OfferResult> {
     let v = crate::db::crud::get(db, "bauteilvariante", req.variant_id).await?.ok_or_else(|| not_found(format!("Variante #{} nicht gefunden", req.variant_id)))?;
     let part_id = v.int("bauteil_id").ok_or_else(|| not_found(format!("Variante #{} ohne Bauteil", req.variant_id)))?;
+    let shop = client.name();
     let product = client.details(&req.order_no, false).await?;
+    euro_only(shop, &product)?;
     let var = variation(&product, &req.order_no)
         .or_else(|| default_variation(&product))
-        .ok_or_else(|| invalid(format!("DigiKey nennt für {} keine bestellbare Verpackung mit Preisen", product.mpn)))?;
+        .ok_or_else(|| invalid(format!("{shop} nennt für {} keine bestellbare Verpackung mit Preisen", product.mpn)))?;
     // the proposal only for the packaging it was made for
     let sugg = product.suggestion.as_ref().filter(|s| s.order_no.eq_ignore_ascii_case(&var.order_no));
     let pack = req.pack.or(sugg.map(|s| s.pack)).unwrap_or(1);
@@ -250,13 +255,13 @@ pub async fn create_offer(db: &Db, actor: &Actor, client: &Client, req: &OfferRe
             }
             (id, false)
         }
-        None => match find_supplier(db, client_shop()).await? {
+        None => match find_supplier(db, client.shop()).await? {
             Some(id) => (id, false),
-            None if req.create_supplier => (create_supplier(db, actor, client_shop()).await?, true),
-            None => return Err(SupplierMissing { shop: "DigiKey" }.into()),
+            None if req.create_supplier => (create_supplier(db, actor, client.shop()).await?, true),
+            None => return Err(SupplierMissing { shop }.into()),
         },
     };
-    let note = product.product_url.as_deref().map(|u| format!("DigiKey: {u}"));
+    let note = product.product_url.as_deref().map(|u| format!("{shop}: {u}"));
     let mut offers = Vec::new();
     for o in &values {
         offers.push(save_offer(db, actor, part_id, req.variant_id, supplier_id, o, note.as_deref()).await?);
@@ -264,8 +269,18 @@ pub async fn create_offer(db: &Db, actor: &Actor, client: &Client, req: &OfferRe
     Ok(OfferResult { supplier_id, supplier_created, offers, currency: product.currency.clone(), stock: var.stock })
 }
 
-fn client_shop() -> &'static str {
-    super::digikey::SHOP
+/// Offers are stored in euro only: EleLa has no currency column, a price in
+/// dollars would be read as euro.
+fn euro_only(shop: &str, p: &Product) -> Result<()> {
+    // without prices there is nothing to store: the caller says so
+    if p.currency.eq_ignore_ascii_case(OFFER_CURRENCY) || p.variations.iter().all(|v| v.breaks.is_empty()) {
+        return Ok(());
+    }
+    Err(invalid(format!(
+        "{shop} nennt die Preise von {} in {} – ElagER speichert Angebote nur in Euro (netto). Im {shop}-Konto Land und Währung auf Euro stellen (Handbuch „Händler-Schnittstellen“)",
+        p.mpn,
+        if p.currency.is_empty() { "unbekannter Währung" } else { p.currency.as_str() }
+    )))
 }
 
 // ---------------------------------------------------------------------------
@@ -318,10 +333,11 @@ pub struct RefreshReport {
 /// Refreshes price and date of the shop's offers in `scope` with at most
 /// `max_calls` calls (one per order number, asked fresh); stops when the day's
 /// calls are used up.
-pub async fn refresh(db: &Db, actor: &Actor, client: &Client, scope: Scope, max_calls: u32) -> Result<RefreshReport> {
+pub async fn refresh<C: ShopClient>(db: &Db, actor: &Actor, client: &C, scope: Scope, max_calls: u32) -> Result<RefreshReport> {
     let mut r = RefreshReport { at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(), ..Default::default() };
-    let Some(supplier) = find_supplier(db, client_shop()).await? else {
-        return Err(not_found("Keine Adresse „DigiKey“ – es gibt noch keine DigiKey-Angebote zum Abgleichen"));
+    let shop = client.name();
+    let Some(supplier) = find_supplier(db, client.shop()).await? else {
+        return Err(not_found(format!("Keine Adresse „{shop}“ – es gibt noch keine {shop}-Angebote zum Abgleichen")));
     };
     let schema = db.schema().await;
     let alive = offer_alive(&schema);
@@ -354,7 +370,7 @@ pub async fn refresh(db: &Db, actor: &Actor, client: &Client, scope: Scope, max_
     }
     let mut stop = false;
     for (nr, offers) in groups {
-        if stop || r.calls >= max_calls || super::digikey::calls_left(client.config()).await == 0 {
+        if stop || r.calls >= max_calls || client.calls_left().await == 0 {
             r.skipped += offers.len();
             stop = true;
             continue;
@@ -370,8 +386,12 @@ pub async fn refresh(db: &Db, actor: &Actor, client: &Client, scope: Scope, max_
                 continue;
             }
         };
+        if let Err(e) = euro_only(shop, &product) {
+            r.failed.push(RefreshFailure { order_no: nr.clone(), offer_ids: offers.iter().filter_map(|o| o.int("id")).collect(), error: e.to_string() });
+            continue;
+        }
         let Some(var) = variation(&product, &nr) else {
-            r.failed.push(RefreshFailure { order_no: nr.clone(), offer_ids: offers.iter().filter_map(|o| o.int("id")).collect(), error: format!("Bestellnummer {nr} nicht mehr bei DigiKey gelistet") });
+            r.failed.push(RefreshFailure { order_no: nr.clone(), offer_ids: offers.iter().filter_map(|o| o.int("id")).collect(), error: format!("Bestellnummer {nr} nicht mehr bei {shop} gelistet") });
             continue;
         };
         for o in offers {
@@ -381,8 +401,8 @@ pub async fn refresh(db: &Db, actor: &Actor, client: &Client, scope: Scope, max_
             let pieces = (o.float("epmenge").filter(|v| *v > 0.0).unwrap_or(1.0) * vpe).round() as i64;
             let Some(unit) = unit_price_at(var, pieces) else {
                 let error = match var.breaks.first() {
-                    Some(b) => format!("DigiKey verkauft {nr} erst ab {} Stück, das Angebot gilt für {pieces}", b.qty),
-                    None => "DigiKey nennt keinen Preis".into(),
+                    Some(b) => format!("{shop} verkauft {nr} erst ab {} Stück, das Angebot gilt für {pieces}", b.qty),
+                    None => format!("{shop} nennt keinen Preis"),
                 };
                 r.failed.push(RefreshFailure { order_no: nr.clone(), offer_ids: vec![id], error });
                 continue;
@@ -416,7 +436,7 @@ pub async fn refresh(db: &Db, actor: &Actor, client: &Client, scope: Scope, max_
         }
     }
     if matches!(scope, Scope::All) {
-        super::digikey::remember_refresh(client.config(), &r).await;
+        client.remember_refresh(&r).await;
     }
     Ok(r)
 }
@@ -463,7 +483,7 @@ const PHOTO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// Takes the shop's data over into part `part_id`: optionally a new variant,
 /// the datasheet (as file) and the product picture. What fails is reported,
 /// the rest is kept.
-pub async fn adopt(db: &Db, actor: &Actor, client: &Client, req: &AdoptRequest) -> Result<AdoptReport> {
+pub async fn adopt<C: ShopClient>(db: &Db, actor: &Actor, client: &C, req: &AdoptRequest) -> Result<AdoptReport> {
     if crate::db::crud::get(db, "bauteil", req.part_id).await?.is_none() {
         return Err(not_found(format!("Bauteil #{} nicht gefunden", req.part_id)));
     }
@@ -473,6 +493,7 @@ pub async fn adopt(db: &Db, actor: &Actor, client: &Client, req: &AdoptRequest) 
             return Err(invalid(format!("Variante #{vid} gehört nicht zu Bauteil #{}", req.part_id)));
         }
     }
+    let shop = client.name();
     let p = client.details(&req.order_no, false).await?;
     let mut r = AdoptReport { variant_id: req.variant_id, ..Default::default() };
     if req.create_variant && req.variant_id.is_none() {
@@ -484,8 +505,8 @@ pub async fn adopt(db: &Db, actor: &Actor, client: &Client, req: &AdoptRequest) 
     };
     if req.datasheet {
         match &p.datasheet_url {
-            None => r.warnings.push("DigiKey nennt kein Datenblatt".into()),
-            Some(url) => match adopt_datasheet(db, actor, kind, owner_id, url, &p).await {
+            None => r.warnings.push(format!("{shop} nennt kein Datenblatt")),
+            Some(url) => match adopt_datasheet(db, actor, kind, owner_id, url, &p, shop).await {
                 Ok(id) => r.datasheet_id = Some(id),
                 Err(e) => r.warnings.push(format!("Datenblatt nicht übernommen: {:#}", crate::db::user_error(e))),
             },
@@ -493,7 +514,7 @@ pub async fn adopt(db: &Db, actor: &Actor, client: &Client, req: &AdoptRequest) 
     }
     if req.photo {
         match &p.photo_url {
-            None => r.warnings.push("DigiKey nennt kein Produktbild".into()),
+            None => r.warnings.push(format!("{shop} nennt kein Produktbild")),
             Some(url) => match adopt_photo(db, actor, kind, owner_id, url, &p).await {
                 Ok(id) => r.photo_id = Some(id),
                 Err(e) => r.warnings.push(format!("Produktbild nicht übernommen: {:#}", crate::db::user_error(e))),
@@ -558,16 +579,16 @@ async fn adopt_variant(db: &Db, actor: &Actor, req: &AdoptRequest, p: &Product, 
     Ok(())
 }
 
-async fn adopt_datasheet(db: &Db, actor: &Actor, kind: &str, id: i64, url: &str, p: &Product) -> Result<i64> {
+async fn adopt_datasheet(db: &Db, actor: &Actor, kind: &str, id: i64, url: &str, p: &Product, shop: &str) -> Result<i64> {
     use crate::domain::datasheets;
     if !datasheets::available(&*db.schema().await) {
         return Err(invalid("Datenblätter brauchen die ElagER-Erweiterung (v11)"));
     }
     let owner = if kind == "variant" { datasheets::Owner::Variant(id) } else { datasheets::Owner::Part(id) };
     let _slot = crate::api::UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
-    // never an internal address: the address comes from DigiKey's answer
+    // never an internal address: the address comes from the shop's answer
     let f = datasheets::fetch(url, datasheets::MAX_BYTES, datasheets::FETCH_TIMEOUT, false).await?;
-    datasheets::add_fetched(db, actor, owner, f, Some(format!("Datenblatt {}", p.mpn)), Some("von DigiKey übernommen".into())).await
+    datasheets::add_fetched(db, actor, owner, f, Some(format!("Datenblatt {}", p.mpn)), Some(format!("von {shop} übernommen"))).await
 }
 
 async fn adopt_photo(db: &Db, actor: &Actor, kind: &str, id: i64, url: &str, p: &Product) -> Result<i64> {

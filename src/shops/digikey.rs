@@ -18,7 +18,8 @@
 //!   `[DigiKey] Tageslimit`, spaces calls by [`MIN_INTERVAL`], waits once for a
 //!   short `Retry-After` of a 429 (burst limit) and stops until the time given
 //!   when the daily limit is reached. Answers are kept [`CACHE_TTL`] (24 h) to
-//!   save calls; a refresh asks DigiKey again.
+//!   save calls; a refresh asks DigiKey again. (The nightly refresh of all
+//!   shops is [`super::spawn_nightly`].)
 //! - Hosts: only `api.digikey.com` or `sandbox-api.digikey.com` (`[DigiKey]
 //!   Sandbox`); no address of the user's choice. The client secret is never
 //!   logged, never returned and never sent elsewhere.
@@ -31,7 +32,8 @@ use anyhow::{anyhow, Result};
 use serde::Serialize;
 use serde_json::{json, Value as J};
 
-use super::{suggest, PriceBreak, Product, SearchResult, Variation};
+pub use super::Usage;
+use super::{env, ini_num as num, roll_day, suggest, PriceBreak, Product, SearchResult, ShopClient, Variation};
 use crate::domain::DomainError;
 use crate::settings::ElagerIni;
 
@@ -88,14 +90,6 @@ thread_local! {
     pub(crate) static TEST_BASE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
-/// An environment variable (never in tests: they must not pick up real credentials).
-fn env(name: &str) -> Option<String> {
-    if cfg!(test) {
-        return None;
-    }
-    std::env::var(name).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
-}
-
 /// What `[DigiKey]` says, without the secret: for the status and the nightly job.
 #[derive(Debug, Clone, Serialize)]
 pub struct Settings {
@@ -111,10 +105,6 @@ pub struct Settings {
     pub nightly_hour: u32,
     /// calls a nightly refresh makes at most
     pub nightly_max: u32,
-}
-
-fn num(v: Option<String>, default: u32, max: u32) -> u32 {
-    v.and_then(|s| s.trim().parse::<u32>().ok()).map(|n| n.min(max)).unwrap_or(default)
 }
 
 pub fn settings(ini: &ElagerIni) -> Settings {
@@ -176,25 +166,6 @@ struct Token {
     secret: String,
 }
 
-/// Calls of the current day.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct Usage {
-    /// local date the counters belong to
-    pub day: Option<chrono::NaiveDate>,
-    /// product calls ElagER made today (each counts against DigiKey's daily limit)
-    pub calls: u32,
-    /// tokens fetched today (do not count against the limit)
-    pub tokens: u32,
-    /// DigiKey's `X-RateLimit-Remaining` of the last answer
-    pub remaining: Option<i64>,
-    /// DigiKey's `X-RateLimit-Limit` of the last answer
-    pub limit: Option<i64>,
-    /// no calls before this time (daily limit reached)
-    pub blocked_until: Option<chrono::DateTime<chrono::Local>>,
-    pub last_error: Option<String>,
-    pub last_ok: Option<chrono::DateTime<chrono::Local>>,
-}
-
 #[derive(Default)]
 struct Inner {
     token: Option<Token>,
@@ -242,14 +213,6 @@ pub async fn status(ini: &ElagerIni) -> Status {
 /// Keeps the report of the last refresh for the status.
 pub(crate) async fn remember_refresh(cfg: &Config, r: &super::apply::RefreshReport) {
     slot(cfg).lock().await.last_refresh = Some(r.clone());
-}
-
-/// New day: the counters start again.
-fn roll_day(u: &mut Usage) {
-    let today = crate::domain::today();
-    if u.day != Some(today) {
-        *u = Usage { day: Some(today), last_ok: u.last_ok, last_error: u.last_error.clone(), blocked_until: u.blocked_until.filter(|b| *b > chrono::Local::now()), ..Usage::default() };
-    }
 }
 
 /// Calls still allowed today (own limit and DigiKey's remaining count).
@@ -700,33 +663,20 @@ pub fn parse_search(v: &J, q: &str) -> SearchResult {
     SearchResult { shop: SHOP, query: q.to_string(), total: int(v, "ProductsCount").unwrap_or(products.len() as i64), products, cached: false }
 }
 
-// ---------------------------------------------------------------------------
-// Nightly refresh
-// ---------------------------------------------------------------------------
-
-/// Checks every ten minutes whether the nightly refresh is due (`[DigiKey] Abgleich`,
-/// `AbgleichStunde`) and runs it once per day with at most `AbgleichMax` calls.
-pub fn spawn_nightly(db: crate::db::Db, ini_path: std::path::PathBuf) {
-    tokio::spawn(async move {
-        let mut last: Option<chrono::NaiveDate> = None;
-        let mut every = tokio::time::interval(Duration::from_secs(600));
-        loop {
-            every.tick().await;
-            let Ok(ini) = ElagerIni::load(ini_path.clone()) else { continue };
-            let s = settings(&ini);
-            let now = chrono::Local::now();
-            use chrono::Timelike;
-            if !s.nightly || now.hour() != s.nightly_hour || last == Some(now.date_naive()) {
-                continue;
-            }
-            let Some(cfg) = config(&ini) else { continue };
-            last = Some(now.date_naive());
-            let client = Client::new(cfg);
-            let actor = crate::domain::Actor::new("DigiKey-Abgleich");
-            match super::apply::refresh(&db, &actor, &client, super::apply::Scope::All, s.nightly_max).await {
-                Ok(r) => tracing::info!("DigiKey-Abgleich: {} Angebote geprüft, {} geändert, {} Fehler, {} Abfragen", r.checked, r.updated, r.failed.len(), r.calls),
-                Err(e) => tracing::warn!("DigiKey-Abgleich: {e:#}"),
-            }
-        }
-    });
+impl ShopClient for Client {
+    fn shop(&self) -> &'static str {
+        SHOP
+    }
+    fn name(&self) -> &'static str {
+        "DigiKey"
+    }
+    async fn details(&self, number: &str, force: bool) -> Result<Product> {
+        Client::details(self, number, force).await
+    }
+    async fn calls_left(&self) -> u32 {
+        calls_left(&self.cfg).await
+    }
+    async fn remember_refresh(&self, r: &super::apply::RefreshReport) {
+        remember_refresh(&self.cfg, r).await
+    }
 }
