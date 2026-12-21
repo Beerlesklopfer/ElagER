@@ -965,7 +965,8 @@ async fn ui_frame(State(st): State<Shared>, Query(q): Query<FrameQ>, body: axum:
 
 #[derive(Deserialize)]
 struct StreamQ {
-    /// `all` (default): all cameras of the tab combined; or a camera index.
+    /// `all`: all cameras of the tab combined; or a camera index. Default: the camera the
+    /// user picked as the main picture (`camera_selected`), else all.
     camera: Option<String>,
     /// The tab (default: the visible own tab used last with a camera on).
     client: Option<u64>,
@@ -1003,8 +1004,13 @@ async fn camera_stream(State(st): State<Shared>, User(u): User, Query(q): Query<
     if let Err(e) = crate::uihub::allowed(&st) {
         return (StatusCode::CONFLICT, Json(json!({"error": e}))).into_response();
     }
-    let Some(cam) = crate::uihub::StreamCam::parse(q.camera.as_deref()) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("camera: all oder 0 bis {}", crate::uihub::FRAMES_MAX - 1)}))).into_response();
+    // without camera: the one the user picked as the main picture in the camera window, else all
+    let cam = match q.camera.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+        None => None,
+        Some(c) => match crate::uihub::StreamCam::parse(Some(c)) {
+            Some(cam) => Some(cam),
+            None => return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("camera: all oder 0 bis {}", crate::uihub::FRAMES_MAX - 1)}))).into_response(),
+        },
     };
     static STREAMS: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
     let Ok(permit) = STREAMS.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(CAMERA_STREAMS))).clone().try_acquire_owned() else {
@@ -1018,7 +1024,7 @@ async fn camera_stream(State(st): State<Shared>, User(u): User, Query(q): Query<
         Ok(v) => v,
         Err(e) => return (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))).into_response(),
     };
-    let name = match cam {
+    let name = match viewer.cam {
         crate::uihub::StreamCam::All => viewer.cameras.join(" | "),
         crate::uihub::StreamCam::One(i) => viewer.cameras.get(i as usize).cloned().unwrap_or_default(),
     };

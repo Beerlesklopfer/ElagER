@@ -21,7 +21,8 @@
 //! that a request is waiting (see [`UiHub::subscribe`]).
 //!
 //! Live view: `GET /api/camera/stream` watches the cameras of a tab as MJPEG. The
-//! first viewer of a stream (tab, all cameras combined or one camera) tells the tab
+//! first viewer of a stream (tab, all cameras combined or one camera; without a camera
+//! the one the user picked as the main picture, `camera_selected`) tells the tab
 //! `{"type":"stream","camera":"all"|i,"on":true,"fps","max_width"}`, renewed every
 //! few seconds as a lease (the tab stops by itself without one); the last viewer
 //! gone sends `"on": false`. The tab sends JPEG frames as binary WebSocket messages
@@ -447,7 +448,10 @@ impl UiHub {
     /// `user` used last, else any tab with a camera on (other stations may watch, too:
     /// the caller is an authenticated ElagER user). The first viewer tells the tab to
     /// start sending; every further viewer reads the same frames (one upload per stream).
-    pub fn watch_stream(self: &std::sync::Arc<Self>, target: Option<u64>, user: &str, cam: StreamCam) -> Result<StreamViewer, StreamError> {
+    /// `cam` None: the camera the user picked as the main picture (`camera_selected`),
+    /// fixed for this stream; no such report: all cameras combined.
+    pub fn watch_stream(self: &std::sync::Arc<Self>, target: Option<u64>, user: &str, cam: impl Into<Option<StreamCam>>) -> Result<StreamViewer, StreamError> {
+        let cam = cam.into();
         let mut g = self.lock();
         let client = match target {
             Some(t) => {
@@ -464,6 +468,7 @@ impl UiHub {
         };
         let c = &g.clients[&client];
         let cameras: Vec<String> = c.state.get("cameras").and_then(J::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+        let cam = cam.unwrap_or_else(|| selected_of(&c.state).map_or(StreamCam::All, StreamCam::One));
         match cam {
             _ if cameras.is_empty() => return Err(StreamError::NotFound(format!("Oberfläche #{client} hat keine Kamera eingeschaltet"))),
             StreamCam::One(i) if i as usize >= cameras.len() => return Err(StreamError::NotFound(format!("Oberfläche #{client} hat keine Kamera Nr. {i}"))),
@@ -522,6 +527,17 @@ impl UiHub {
             StreamCam::All => u16::MAX,
         });
         (!frames.is_empty()).then_some((client, cameras, frames))
+    }
+
+    /// The camera `user` picked as the main picture in the camera window of the tab a
+    /// snapshot would use (`target`, by default the most recently used own tab with a
+    /// camera on): that tab's id and the index in its `cameras`. The caller keeps to this
+    /// tab, so the index is not applied to another one used meanwhile. None: no such tab,
+    /// or it did not report a selection (an older tab) or one that is not among its cameras.
+    pub fn selected_camera(&self, target: Option<u64>, user: &str) -> Option<(u64, u8)> {
+        let g = self.lock();
+        let client = pick(&g, target, Some(user), true).ok()?;
+        g.clients.get(&client).and_then(|c| selected_of(&c.state)).map(|i| (client, i))
     }
 
     /// Whether `user`'s camera tab (`target`, by default the one a snapshot would use) has
@@ -661,7 +677,7 @@ impl UiHub {
             .map(|c| {
                 let id = c["client_id"].as_u64().unwrap_or(0);
                 let viewers: usize = g.streams.iter().filter(|((cl, _), _)| *cl == id).map(|(_, s)| s.viewers).sum();
-                json!({"client_id": id, "user": c["user"], "cameras": c["state"]["cameras"], "visible": c["state"]["visible"].as_bool().unwrap_or(false), "viewers": viewers})
+                json!({"client_id": id, "user": c["user"], "cameras": c["state"]["cameras"], "camera_selected": selected_of(&c["state"]), "visible": c["state"]["visible"].as_bool().unwrap_or(false), "viewers": viewers})
             })
             .collect()
     }
@@ -895,7 +911,9 @@ fn pick(g: &Inner, target: Option<u64>, user: Option<&str>, camera: bool) -> any
 }
 
 /// Fields a tab may report (state) or answer with (result).
-const TAB_FIELDS: &[&str] = &["view", "id", "sub", "query", "path", "title", "visible", "focused", "shown", "cameras", "frames", "held", "taken_at"];
+/// `camera_selected`: index (0-based) in `cameras` of the camera the user picked as the main
+/// picture in the camera window, `camera_selected_name` its name.
+const TAB_FIELDS: &[&str] = &["view", "id", "sub", "query", "path", "title", "visible", "focused", "shown", "cameras", "camera_selected", "camera_selected_name", "frames", "held", "taken_at"];
 
 /// What a tab says goes into the AI's context: only known fields with plain
 /// values, texts short and without control characters. A forged tab cannot
@@ -905,6 +923,8 @@ pub fn clean(v: &J) -> J {
     let mut out = serde_json::Map::new();
     for k in TAB_FIELDS {
         let val = match o.get(*k) {
+            // as long as a name in `cameras`
+            Some(J::String(t)) if *k == "camera_selected_name" => J::String(t.chars().filter(|c| !c.is_control()).take(60).collect()),
             Some(J::String(t)) => J::String(t.chars().filter(|c| !c.is_control()).take(200).collect()),
             Some(x @ (J::Number(_) | J::Bool(_))) => x.clone(),
             // shared cameras: up to four short names
@@ -957,6 +977,13 @@ fn plain_text(s: &str, max: usize) -> String {
         })
         .take(max)
         .collect()
+}
+
+/// The selected camera of a tab state (`camera_selected`), if it names one of its cameras.
+fn selected_of(state: &J) -> Option<u8> {
+    let n = state.get("cameras").and_then(J::as_array).map_or(0, Vec::len).min(FRAMES_MAX);
+    let i = state.get("camera_selected").and_then(J::as_u64)?;
+    ((i as usize) < n).then_some(i as u8)
 }
 
 fn has_camera(state: &J) -> bool {
@@ -1451,6 +1478,32 @@ mod tests {
         hub.lock().streams.values_mut().for_each(|s| s.last = Instant::now().checked_sub(LIVE_FRAME_MAX_AGE * 2));
         assert!(hub.live_frames(None, "anna", None).is_none());
         drop((all, one));
+    }
+
+    /// The camera the user picked (camera_selected) is the default of snapshots and live streams,
+    /// only if it is one of the tab's cameras; the name stays as short as a camera name.
+    #[test]
+    fn selected_camera_from_the_tab_state() {
+        let hub = std::sync::Arc::new(UiHub::default());
+        let state = clean(&json!({"cameras": ["USB Microscope", "HD video"], "camera_selected": 1, "camera_selected_name": format!("HD video{}", "x".repeat(100)), "visible": true}));
+        assert_eq!((state["camera_selected"].as_u64(), state["camera_selected_name"].as_str().map(|n| n.chars().count())), (Some(1), Some(60)));
+        let (tab, mut rx) = hub.register("anna", state).unwrap();
+        assert_eq!(hub.selected_camera(None, "anna"), Some((tab, 1)));
+        assert_eq!(hub.selected_camera(Some(tab), "anna"), Some((tab, 1)));
+        assert_eq!(hub.selected_camera(Some(tab), "bert"), None, "only own tabs");
+        assert_eq!(hub.camera_tabs("anna")[0]["camera_selected"].as_u64(), Some(1));
+        // without a camera the stream shows the selected one
+        let v = hub.watch_stream(Some(tab), "anna", None).unwrap();
+        assert_eq!(v.cam, StreamCam::One(1));
+        assert_eq!(next_msg(&mut rx)["camera"], 1);
+        drop(v);
+        let _stop = next_msg(&mut rx);
+        // the selection points past the cameras (one went off) or is missing: none, all cameras
+        hub.update(tab, json!({"cameras": ["USB Microscope"], "camera_selected": 1, "visible": true}));
+        assert_eq!(hub.selected_camera(None, "anna"), None);
+        hub.update(tab, json!({"cameras": ["USB Microscope", "HD video"], "visible": true}));
+        assert_eq!(hub.selected_camera(None, "anna"), None);
+        assert_eq!(hub.watch_stream(Some(tab), "anna", None).unwrap().cam, StreamCam::All);
     }
 
     #[test]

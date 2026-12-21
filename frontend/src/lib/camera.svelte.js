@@ -7,6 +7,7 @@
 
 import { t } from './i18n.svelte.js';
 import { session } from './session.svelte.js';
+import { selectedCamera } from './camerasel.js';
 
 const KEY = 'elager.cameras';
 const KEY_ENHANCE = 'elager.cameras.enhance';
@@ -230,10 +231,17 @@ export function currentIndex() {
   return i < 0 ? null : i;
 }
 
-/** Shows camera `id` big (code reading and the AI chat look through it). */
+/** The camera shown big as the remote control reports it: {index, name} among cameraNames(), or null. */
+export function selectedCameraInfo() {
+  return selectedCamera(camera.live, currentId(), cameraNames());
+}
+
+/** Shows camera `id` big (code reading, the AI chat and camera_snapshot look through it). */
 export function showCamera(id) {
   camera.current = labelOf(id);
   localStorage.setItem(KEY_CURRENT, camera.current);
+  // the server learns the selection: camera_snapshot without camera takes this one
+  onChange();
 }
 
 /**
