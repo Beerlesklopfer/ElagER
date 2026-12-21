@@ -4,6 +4,10 @@
 // Price breaks of a shop product (supplier interfaces): the same arithmetic as
 // the server (src/shops/mod.rs, offer_values), for the preview in the dialog.
 
+/** A product's identity in a hit list: its first order number (Mouser: one per
+ * product, so one manufacturer part number can come twice), else MPN and maker. */
+export const productKey = (p) => p?.variations?.[0]?.order_no ?? `${p?.mpn ?? ''}|${p?.manufacturer ?? ''}`;
+
 /** The variation of a product with order number `nr`. */
 export const variationOf = (p, nr) => p?.variations?.find((v) => v.order_no === nr) ?? null;
 

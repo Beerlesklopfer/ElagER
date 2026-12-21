@@ -1633,8 +1633,8 @@ values_en = "calls per day, `0` to `100000`"
 reader = "elager"
 reload = "live"
 example = "Tageslimit=800"
-text_de = "So viele Abfragen (Suche, Produktdetails, Verbindungstest) erlaubt sich ElagER je Tag bei Mouser; Mouser selbst erlaubt 1000 am Tag und 30 je Minute. ElagER zählt seine Abfragen, lässt zwischen zwei Abfragen gut 2 Sekunden, wartet bei einem kurzen `Retry-After` einmal und stoppt bis Mitternacht, wenn Mouser das Tageslimit meldet. Antworten bleiben 24 Stunden gespeichert und kosten dann keine Abfrage. Der Zähler beginnt mit jedem Tag und nach einem Neustart neu."
-text_en = "This many calls (search, product details, connection test) ElagER allows itself per day at Mouser; Mouser itself allows 1000 a day and 30 a minute. ElagER counts its calls, leaves a little over 2 seconds between two calls, waits once for a short `Retry-After` and stops until midnight when Mouser reports the daily limit. Answers are kept for 24 hours and then cost no call. The counter starts anew each day and after a restart."
+text_de = "So viele Abfragen (Suche, Produktdetails, Verbindungstest) erlaubt sich ElagER je Tag bei Mouser; Mouser selbst erlaubt 1000 am Tag und 30 je Minute. ElagER zählt seine Abfragen, lässt zwischen zwei Abfragen gut 2 Sekunden, wartet bei einem kurzen `Retry-After` einmal und stoppt bis kurz nach Mitternacht, wenn Mouser das Tageslimit meldet. Antworten bleiben 24 Stunden gespeichert und kosten dann keine Abfrage. Der Zähler beginnt mit jedem Tag und nach einem Neustart neu."
+text_en = "This many calls (search, product details, connection test) ElagER allows itself per day at Mouser; Mouser itself allows 1000 a day and 30 a minute. ElagER counts its calls, leaves a little over 2 seconds between two calls, waits once for a short `Retry-After` and stops until just after midnight when Mouser reports the daily limit. Answers are kept for 24 hours and then cost no call. The counter starts anew each day and after a restart."
 
 [[key]]
 section = "Mouser"
@@ -1648,7 +1648,7 @@ reload = "live"
 see_also = ["Mouser:AbgleichStunde", "Mouser:AbgleichMax"]
 example = "Abgleich=1"
 text_de = "Nächtlicher Abgleich der Mouser-Angebote (Lieferantenangebote mit der Adresse „Mouser“): Preis und Datum der letzten Webabfrage (`WDatum`) neu, eine Abfrage je Bestellnummer. Läuft im Server, nicht mit `--readonly`."
-text_en = "Nightly refresh of the Mouser offers (supplier offers with the address \"Mouser\"): new price and date of the last web query (`WDatum`), one call per order number. Runs only in the server with the GUI and not with `--readonly`."
+text_en = "Nightly refresh of the Mouser offers (supplier offers with the address \"Mouser\"): new price and date of the last web query (`WDatum`), one call per order number. Runs in the server, not with `--readonly`."
 
 [[key]]
 section = "Mouser"
@@ -1674,7 +1674,7 @@ reader = "elager"
 reload = "live"
 example = "AbgleichMax=300"
 text_de = "Höchstens so viele Bestellnummern fragt ein Abgleich aller Mouser-Angebote ab (nachts oder mit „Alle Mouser-Angebote abgleichen“; ein Aufruf je Nummer, eine Wiederholung nach 429 kommt hinzu). Die am längsten nicht geprüften Angebote kommen zuerst, der Rest folgt beim nächsten Mal. Er hört auch auf, wenn [[Mouser:Tageslimit]] oder das Tageslimit von Mouser erreicht ist."
-text_en = "At most this many order numbers are asked by a refresh of all Mouser offers (nightly or with \"Alle Mouser-Angebote abgleichen\"); the rest follows next time. It also stops when [[Mouser:Tageslimit]] or Mouser's daily limit is reached."
+text_en = "At most this many order numbers are asked by a refresh of all Mouser offers (nightly or with \"Alle Mouser-Angebote abgleichen\"; one call per number, a repetition after 429 comes on top). The offers checked longest ago come first, the rest follows next time. It also stops when [[Mouser:Tageslimit]] or Mouser's daily limit is reached."
 
 [[key]]
 section = "DigiKey"

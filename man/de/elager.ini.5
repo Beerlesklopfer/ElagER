@@ -1512,7 +1512,7 @@ Kommandozeile: Umgebung \fBELAGER_MOUSER_KEY\fR (gehen der Datei vor)
 .br
 Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
 .br
-Siehe auch: Handbuch: Händler-Schnittstellen – DigiKey
+Siehe auch: Handbuch: Händler-Schnittstellen – DigiKey und Mouser
 .IP
 Schlüssel der Mouser \fBSearch API\fR (MyMouser → APIs; nicht der Schlüssel der Cart/Order API). Ohne Schlüssel bleibt die Mouser-Schnittstelle aus. Mouser erwartet ihn als Parameter in der Adresse jedes Aufrufs; ElagER schickt ihn nur an \fBapi.mouser.com\fR, zeigt ihn nie an und entfernt ihn aus jeder Fehlermeldung. Land und Währung der Preise legt Mouser mit dem Schlüssel fest: Angebote übernimmt ElagER nur in Euro. Die Umgebungsvariable hat Vorrang vor der Datei.
 .IP
@@ -1535,7 +1535,7 @@ Wirksam: sofort: bei jeder Verwendung neu gelesen
 .br
 Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBTageslimit=1000\fR, wenn der Schlüssel fehlt.
 .IP
-So viele Abfragen (Suche, Produktdetails, Verbindungstest) erlaubt sich ElagER je Tag bei Mouser; Mouser selbst erlaubt 1000 am Tag und 30 je Minute. ElagER zählt seine Abfragen, lässt zwischen zwei Abfragen gut 2 Sekunden, wartet bei einem kurzen \fBRetry\-After\fR einmal und stoppt bis Mitternacht, wenn Mouser das Tageslimit meldet. Antworten bleiben 24 Stunden gespeichert und kosten dann keine Abfrage. Der Zähler beginnt mit jedem Tag und nach einem Neustart neu.
+So viele Abfragen (Suche, Produktdetails, Verbindungstest) erlaubt sich ElagER je Tag bei Mouser; Mouser selbst erlaubt 1000 am Tag und 30 je Minute. ElagER zählt seine Abfragen, lässt zwischen zwei Abfragen gut 2 Sekunden, wartet bei einem kurzen \fBRetry\-After\fR einmal und stoppt bis kurz nach Mitternacht, wenn Mouser das Tageslimit meldet. Antworten bleiben 24 Stunden gespeichert und kosten dann keine Abfrage. Der Zähler beginnt mit jedem Tag und nach einem Neustart neu.
 .IP
 Beispiel:
 .EX
@@ -1624,7 +1624,7 @@ Wirksam: sofort: bei jeder Verwendung neu gelesen
 .br
 Kommandozeile: Umgebung \fBELAGER_DIGIKEY_CLIENT_ID\fR (gehen der Datei vor)
 .br
-Siehe auch: \fB[DigiKey] ClientSecret\fR, Handbuch: Händler-Schnittstellen – DigiKey
+Siehe auch: \fB[DigiKey] ClientSecret\fR, Handbuch: Händler-Schnittstellen – DigiKey und Mouser
 .IP
 OAuth-Client-ID einer DigiKey-App (Production App mit dem Produkt „Product Information V4“). Ohne Client-ID und Client-Secret bleibt die DigiKey-Schnittstelle aus. Die Umgebungsvariable hat Vorrang vor der Datei.
 .IP

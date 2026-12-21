@@ -15,6 +15,7 @@
   import PartPopup from '../components/PartPopup.svelte';
   import FormDialog from '../components/FormDialog.svelte';
   import ShopSearch from '../components/ShopSearch.svelte';
+  import { productKey } from '../lib/shops.js';
   import { loadShops, readyShops, shopName } from '../lib/shops.svelte.js';
 
   let tree = $state([]);
@@ -185,7 +186,7 @@
         {/each}
       </div>
     {:else}
-      {#key dkShop}<ShopSearch shop={dkShop} query={newInputs.bezeichnung ?? ''} onpick={dkPick} picked={dkProduct?.mpn} pickLabel={t('shops.take')} />{/key}
+      {#key dkShop}<ShopSearch shop={dkShop} query={newInputs.bezeichnung ?? ''} onpick={dkPick} picked={dkProduct ? productKey(dkProduct) : null} pickLabel={t('shops.take')} />{/key}
       {#if dkProduct}
         <p class="small">{t('shops.taken', { mpn: dkProduct.mpn, manufacturer: dkProduct.manufacturer ?? '–' })}</p>
         <div class="dkopts">

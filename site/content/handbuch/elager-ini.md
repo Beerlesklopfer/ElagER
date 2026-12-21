@@ -1232,7 +1232,7 @@ Mouser-Schnittstelle (Search API v1): Suche, Preise und Bestand für Lieferanten
 - **Wirksam:** sofort: bei jeder Verwendung neu gelesen
 - **Kommandozeile:** Umgebung `ELAGER_MOUSER_KEY` (gehen der Datei vor)
 - **Geheimnis:** ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
-- **Siehe auch:** Handbuch: [Händler-Schnittstellen – DigiKey]({{< relref "haendler.md" >}})
+- **Siehe auch:** Handbuch: [Händler-Schnittstellen – DigiKey und Mouser]({{< relref "haendler.md" >}})
 
 Schlüssel der Mouser **Search API** (MyMouser → APIs; nicht der Schlüssel der Cart/Order API). Ohne Schlüssel bleibt die Mouser-Schnittstelle aus. Mouser erwartet ihn als Parameter in der Adresse jedes Aufrufs; ElagER schickt ihn nur an `api.mouser.com`, zeigt ihn nie an und entfernt ihn aus jeder Fehlermeldung. Land und Währung der Preise legt Mouser mit dem Schlüssel fest: Angebote übernimmt ElagER nur in Euro. Die Umgebungsvariable hat Vorrang vor der Datei.
 
@@ -1250,7 +1250,7 @@ ApiKey=<Schlüssel>
 - **Wirksam:** sofort: bei jeder Verwendung neu gelesen
 - **Schreibt ElagER:** Die Einstellungsseite schreibt beim Speichern `Tageslimit=1000`, wenn der Schlüssel fehlt.
 
-So viele Abfragen (Suche, Produktdetails, Verbindungstest) erlaubt sich ElagER je Tag bei Mouser; Mouser selbst erlaubt 1000 am Tag und 30 je Minute. ElagER zählt seine Abfragen, lässt zwischen zwei Abfragen gut 2 Sekunden, wartet bei einem kurzen `Retry-After` einmal und stoppt bis Mitternacht, wenn Mouser das Tageslimit meldet. Antworten bleiben 24 Stunden gespeichert und kosten dann keine Abfrage. Der Zähler beginnt mit jedem Tag und nach einem Neustart neu.
+So viele Abfragen (Suche, Produktdetails, Verbindungstest) erlaubt sich ElagER je Tag bei Mouser; Mouser selbst erlaubt 1000 am Tag und 30 je Minute. ElagER zählt seine Abfragen, lässt zwischen zwei Abfragen gut 2 Sekunden, wartet bei einem kurzen `Retry-After` einmal und stoppt bis kurz nach Mitternacht, wenn Mouser das Tageslimit meldet. Antworten bleiben 24 Stunden gespeichert und kosten dann keine Abfrage. Der Zähler beginnt mit jedem Tag und nach einem Neustart neu.
 
 ```ini
 [Mouser]
@@ -1318,7 +1318,7 @@ DigiKey-Schnittstelle (Product Information API v4): Suche, Preise und Bestand f�
 - **Liest:** `elager` (Server und seine Befehle)
 - **Wirksam:** sofort: bei jeder Verwendung neu gelesen
 - **Kommandozeile:** Umgebung `ELAGER_DIGIKEY_CLIENT_ID` (gehen der Datei vor)
-- **Siehe auch:** [`[DigiKey] ClientSecret`](#digikey-clientsecret), Handbuch: [Händler-Schnittstellen – DigiKey]({{< relref "haendler.md" >}})
+- **Siehe auch:** [`[DigiKey] ClientSecret`](#digikey-clientsecret), Handbuch: [Händler-Schnittstellen – DigiKey und Mouser]({{< relref "haendler.md" >}})
 
 OAuth-Client-ID einer DigiKey-App (Production App mit dem Produkt „Product Information V4“). Ohne Client-ID und Client-Secret bleibt die DigiKey-Schnittstelle aus. Die Umgebungsvariable hat Vorrang vor der Datei.
 

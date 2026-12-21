@@ -14,7 +14,7 @@
   import { ask } from '../lib/confirm.svelte.js';
   import { qty, money } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
-  import { variationOf, offerPreview, offerDefaults } from '../lib/shops.js';
+  import { variationOf, offerPreview, offerDefaults, productKey } from '../lib/shops.js';
   import { shopName } from '../lib/shops.svelte.js';
 
   let { open = $bindable(false), shop = 'digikey', part, onsaved } = $props();
@@ -50,7 +50,7 @@
   // another packaging: its first break, the pack size stays
   function changePackaging() { breakQty = variation?.breaks?.[0]?.qty ?? null; }
   // offers are stored in euro only (the server refuses others as well)
-  const notEur = $derived(!!product && product.currency !== 'EUR');
+  const notEur = $derived(!!product?.currency && product.currency !== 'EUR');
   const preview = $derived(variation && breakQty != null ? offerPreview(variation, breakQty, pack) : null);
 
   async function save(createSupplier = false) {
@@ -75,7 +75,7 @@
 </script>
 
 <Modal bind:open title={t('shops.search_at', { shop: name })} width={980} name={`${shop}-offer`}>
-  <ShopSearch {shop} query={startQuery} onpick={pick} picked={product?.mpn} />
+  <ShopSearch {shop} query={startQuery} onpick={pick} picked={product ? productKey(product) : null} />
   {#if product}
     <section class="panel offer">
       <h3>{t('shops.offer_for', { mpn: product.mpn })}</h3>
@@ -104,7 +104,7 @@
       {#if preview && !allBreaks}
         <p class="small">{t('shops.preview', { price: money(preview.epreis), cur: product.currency, pack: qty(preview.vpemenge), from: qty(preview.epmenge) })}</p>
       {/if}
-      {#if notEur}<p class="small warn" role="alert">{t('shops.not_eur', { cur: product.currency || '?' })}</p>{/if}
+      {#if notEur}<p class="small warn" role="alert">{t('shops.not_eur', { cur: product.currency })}</p>{/if}
       {#if variation?.stock != null}<p class="small muted">{t('shops.stock_at', { n: qty(variation.stock), shop: name })}</p>{/if}
     </section>
   {/if}

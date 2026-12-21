@@ -68,7 +68,8 @@ Mouser). Geprüft am 2026-12-21:
   `"6,85 €"` mit `"Currency": "EUR"`, und `RawPrice` fehlt dort in der
   Praxis (Fehlerbericht mit echter Antwort:
   <https://github.com/oaslananka/kicad-mcp-pro/issues/905>). ElagER nimmt
-  `RawPrice`, sonst den Text (Komma/Punkt, Symbol vor oder nach der Zahl),
+  `RawPrice`, sonst den Text (Dezimaltrenner nach dem Text selbst, bei
+  „1.234 €“ nach den übrigen Staffeln, sonst bleibt die Staffel weg),
   behält die Währung und übernimmt bzw. gleicht Angebote **nur in EUR** ab;
   andere Währungen werden angezeigt, nicht umgerechnet.
 - **Netto/brutto: nicht belegt.** Weder die Schnittstellenbeschreibung noch
@@ -79,13 +80,13 @@ Mouser). Geprüft am 2026-12-21:
   Tag** (Mouser-Seite der Search API, z. B. <https://www.mouser.in/api-search/>,
   nur über Suchergebnis lesbar). Mouser schickt keine Zähler-Header;
   ElagER zählt selbst (`[Mouser] Tageslimit`), hält ≥ 2,1 s Abstand und
-  sperrt bis Mitternacht, wenn eine Antwort das Tageslimit meldet. Wie
+  sperrt bis kurz nach Mitternacht, wenn eine Antwort das Tageslimit meldet. Wie
   Mouser Überschreitungen meldet (HTTP 429 oder 200 mit `Errors`), ist
   nicht dokumentiert; ElagER behandelt beides.
 - Nicht dokumentiert und daher nur vorsichtig ausgewertet: die Texte der
   Fehlermeldungen (ungültiger Schlüssel u. a. „Invalid unique
   identifier“), die Namen der `ProductAttributes` (Verpackung, „Standard
-  Pack Qty“; ein Gehäuse nennt die Suche nicht).
+  Pack Qty“; ein Gehäuse nennt die Suche meist nicht).
 
 ## DigiKey
 

@@ -1512,7 +1512,7 @@ Command line: environment \fBELAGER_MOUSER_KEY\fR (take precedence over the file
 .br
 Secret: yes – never pass it on; the GUI only shows whether it is set
 .br
-See also: handbook (German): Händler-Schnittstellen – DigiKey
+See also: handbook (German): Händler-Schnittstellen – DigiKey und Mouser
 .IP
 Key of the Mouser \fBSearch API\fR (MyMouser → APIs; not the key of the Cart/Order API). Without a key the Mouser interface stays off. Mouser expects it as a parameter in the address of each call; ElagER sends it only to \fBapi.mouser.com\fR, never shows it and removes it from every error message. Mouser fixes country and currency of the prices with the key: ElagER takes offers over in euro only. The environment variable wins over the file.
 .IP
@@ -1535,7 +1535,7 @@ Takes effect: immediately: read anew on every use
 .br
 Written by ElagER: The settings page writes \fBTageslimit=1000\fR when saving if the key is missing.
 .IP
-This many calls (search, product details, connection test) ElagER allows itself per day at Mouser; Mouser itself allows 1000 a day and 30 a minute. ElagER counts its calls, leaves a little over 2 seconds between two calls, waits once for a short \fBRetry\-After\fR and stops until midnight when Mouser reports the daily limit. Answers are kept for 24 hours and then cost no call. The counter starts anew each day and after a restart.
+This many calls (search, product details, connection test) ElagER allows itself per day at Mouser; Mouser itself allows 1000 a day and 30 a minute. ElagER counts its calls, leaves a little over 2 seconds between two calls, waits once for a short \fBRetry\-After\fR and stops until just after midnight when Mouser reports the daily limit. Answers are kept for 24 hours and then cost no call. The counter starts anew each day and after a restart.
 .IP
 Example:
 .EX
@@ -1558,7 +1558,7 @@ Written by ElagER: The settings page writes \fBAbgleich=0\fR when saving if the 
 .br
 See also: \fB[Mouser] AbgleichStunde\fR, \fB[Mouser] AbgleichMax\fR
 .IP
-Nightly refresh of the Mouser offers (supplier offers with the address "Mouser"): new price and date of the last web query (\fBWDatum\fR), one call per order number. Runs only in the server with the GUI and not with \fB\-\-readonly\fR.
+Nightly refresh of the Mouser offers (supplier offers with the address "Mouser"): new price and date of the last web query (\fBWDatum\fR), one call per order number. Runs in the server, not with \fB\-\-readonly\fR.
 .IP
 Example:
 .EX
@@ -1600,7 +1600,7 @@ Takes effect: immediately: read anew on every use
 .br
 Written by ElagER: The settings page writes \fBAbgleichMax=200\fR when saving if the key is missing.
 .IP
-At most this many order numbers are asked by a refresh of all Mouser offers (nightly or with "Alle Mouser-Angebote abgleichen"); the rest follows next time. It also stops when \fB[Mouser] Tageslimit\fR or Mouser's daily limit is reached.
+At most this many order numbers are asked by a refresh of all Mouser offers (nightly or with "Alle Mouser-Angebote abgleichen"; one call per number, a repetition after 429 comes on top). The offers checked longest ago come first, the rest follows next time. It also stops when \fB[Mouser] Tageslimit\fR or Mouser's daily limit is reached.
 .IP
 Example:
 .EX
@@ -1624,7 +1624,7 @@ Takes effect: immediately: read anew on every use
 .br
 Command line: environment \fBELAGER_DIGIKEY_CLIENT_ID\fR (take precedence over the file)
 .br
-See also: \fB[DigiKey] ClientSecret\fR, handbook (German): Händler-Schnittstellen – DigiKey
+See also: \fB[DigiKey] ClientSecret\fR, handbook (German): Händler-Schnittstellen – DigiKey und Mouser
 .IP
 OAuth client id of a DigiKey app (production app with the product "Product Information V4"). Without client id and client secret the DigiKey interface stays off. The environment variable wins over the file.
 .IP

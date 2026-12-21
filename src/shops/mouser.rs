@@ -23,7 +23,7 @@
 //!   Mouser sends no counters in its answers: ElagER counts its calls per day,
 //!   refuses calls past `[Mouser] Tageslimit`, spaces calls by
 //!   [`MIN_INTERVAL`], waits once for a short `Retry-After` of a 429 and stops
-//!   until midnight when Mouser reports the daily limit. Answers are kept
+//!   until just after midnight when Mouser reports the daily limit. Answers are kept
 //!   [`CACHE_TTL`] (24 h); a refresh asks Mouser again.
 //! - Host: only `api.mouser.com`; no address of the user's choice.
 
@@ -245,6 +245,28 @@ fn refusal(text: &str) -> Refusal {
     }
 }
 
+/// `text` with every `needle` replaced, ASCII case ignored (an echo of the key
+/// in other case, lower-case percent escapes).
+fn replace_ci(text: &str, needle: &str, with: &str) -> String {
+    if needle.is_empty() {
+        return text.to_string();
+    }
+    let (hay, pat) = (text.to_ascii_lowercase(), needle.to_ascii_lowercase());
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    // ASCII lower-casing keeps byte offsets, so the positions fit `text`
+    for (i, _) in hay.match_indices(&pat) {
+        if i < last {
+            continue;
+        }
+        out.push_str(&text[last..i]);
+        out.push_str(with);
+        last = i + pat.len();
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
 fn header<'a>(h: &'a [(String, String)], name: &str) -> Option<&'a str> {
     h.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim())
 }
@@ -274,9 +296,7 @@ impl Client {
     pub fn redact(&self, text: &str) -> String {
         let mut t = text.to_string();
         for k in [self.cfg.key.clone(), form(&self.cfg.key)] {
-            if !k.is_empty() {
-                t = t.replace(&k, "***");
-            }
+            t = replace_ci(&t, &k, "***");
         }
         t
     }
@@ -521,63 +541,71 @@ fn symbol_currency(text: &str) -> Option<&'static str> {
     [('€', "EUR"), ('$', "USD"), ('£', "GBP"), ('¥', "JPY")].iter().find(|(c, _)| text.contains(*c)).map(|(_, n)| *n)
 }
 
-/// A price text as Mouser formats it in the account's locale: "0,123 €",
-/// "1.234,56 €", "$0.12", "$1,234.56", "€0.123", "CHF 1'234.50". With both
-/// separators the last one is the decimal point; with one, it is a thousands
-/// separator when it comes more than once or (exactly three digits after it)
-/// when the locale says so: symbol after the number (or euro without a
-/// symbol) = continental (comma decimal), symbol before = English. None for
-/// anything not a positive number.
-pub fn parse_price(text: &str, currency: &str) -> Option<f64> {
+/// The digits and separators of a price text ("1.234,56 €" → "1.234,56";
+/// spaces, apostrophes and symbols dropped). None without a digit or with a sign.
+fn price_digits(text: &str) -> Option<String> {
     let t = text.trim();
-    let first_digit = t.find(|c: char| c.is_ascii_digit())?;
-    let symbol_before = t[..first_digit].chars().any(|c| !c.is_whitespace() && c != '-' && c != '+');
-    let last_digit = t.rfind(|c: char| c.is_ascii_digit())?;
-    let symbol_after = t[last_digit + 1..].chars().any(|c| !c.is_whitespace());
-    if t[..first_digit].contains('-') {
+    let first = t.find(|c: char| c.is_ascii_digit())?;
+    let last = t.rfind(|c: char| c.is_ascii_digit())?;
+    if t[..first].contains('-') {
         return None;
     }
-    let num: String = t[first_digit..=last_digit].chars().filter(|c| c.is_ascii_digit() || *c == ',' || *c == '.').collect();
-    let comma_decimal = if symbol_after && !symbol_before {
-        true
-    } else if symbol_before && !symbol_after {
-        false
-    } else {
-        currency.eq_ignore_ascii_case("EUR") || symbol_currency(t) == Some("EUR")
-    };
-    let (lc, ld) = (num.rfind(','), num.rfind('.'));
-    let normal = match (lc, ld) {
-        (Some(c), Some(d)) => {
-            if c > d {
-                num.replace('.', "").replace(',', ".")
-            } else {
-                num.replace(',', "")
-            }
-        }
+    Some(t[first..=last].chars().filter(|c| c.is_ascii_digit() || *c == ',' || *c == '.').collect())
+}
+
+/// Whether a price text by itself shows its decimal separator: `Some(true)`
+/// for a comma ("0,123 €", "1.234,56 €", "1.234.567"), `Some(false)` for a
+/// point ("$0.12", "$1,234.56"), None when it cannot tell ("1.234 €",
+/// "$1,234": one separator with exactly three digits after it, or none).
+pub fn decimal_comma(text: &str) -> Option<bool> {
+    let num = price_digits(text)?;
+    match (num.rfind(','), num.rfind('.')) {
+        (Some(c), Some(d)) => Some(c > d),
         (Some(_), None) | (None, Some(_)) => {
-            let sep = if lc.is_some() { ',' } else { '.' };
-            let n = num.matches(sep).count();
-            let (int, frac) = num.rsplit_once(sep).unwrap_or((&num, ""));
-            let decimal = n == 1 && (int.is_empty() || int.trim_start_matches('0').is_empty() || frac.len() != 3 || (sep == ',') == comma_decimal);
-            if decimal {
-                num.replace(sep, ".")
-            } else {
-                num.replace(sep, "")
+            let sep = if num.contains(',') { ',' } else { '.' };
+            if num.matches(sep).count() > 1 {
+                // a repeated separator groups thousands: the other one is the decimal
+                return Some(sep == '.');
             }
+            let (int, frac) = num.rsplit_once(sep)?;
+            (int.trim_start_matches('0').is_empty() || frac.len() != 3).then_some(sep == ',')
         }
-        (None, None) => num,
-    };
+        (None, None) => None,
+    }
+}
+
+/// A price text as Mouser formats it in the account's locale: "0,123 €",
+/// "1.234,56 €", "$0.12", "$1,234.56", "€ 0,50", "CHF 1'234.50".
+/// `comma` is the decimal separator of the product's other prices
+/// ([`decimal_comma`]); a text that cannot tell by itself ("1.234 €") is read
+/// with it and is None without it – never guessed. None for anything not a
+/// positive number.
+pub fn parse_price(text: &str, comma: Option<bool>) -> Option<f64> {
+    let num = price_digits(text)?;
+    let comma = decimal_comma(text).or(if num.contains([',', '.']) { comma } else { Some(false) })?;
+    let (dec, group) = if comma { (',', '.') } else { ('.', ',') };
+    let normal: String = num.chars().filter(|c| *c != group).map(|c| if c == dec { '.' } else { c }).collect();
     normal.parse::<f64>().ok().filter(|p| p.is_finite() && *p > 0.0)
 }
 
 /// One price break: quantity, price per piece, currency.
-fn price_break(b: &J) -> Option<(PriceBreak, String)> {
+/// `RawPrice`, else the `Price` text read with the product's decimal
+/// separator `comma`. None when the price cannot be read for sure.
+fn price_break(b: &J, comma: Option<bool>) -> Option<(PriceBreak, String)> {
     let qty = count(b, "Quantity").filter(|q| *q > 0)?;
     let text = s(b, "Price").unwrap_or_default();
     let currency = s(b, "Currency").map(|c| c.to_ascii_uppercase()).or_else(|| symbol_currency(&text).map(str::to_string)).unwrap_or_default();
     let raw = b.get("RawPrice").and_then(|r| r.as_f64().or_else(|| r.as_str().and_then(|x| x.trim().parse().ok()))).filter(|p: &f64| p.is_finite() && *p > 0.0);
-    let unit_price = raw.or_else(|| parse_price(&text, &currency))?;
+    let unit_price = raw.or_else(|| parse_price(&text, comma))?;
     Some((PriceBreak { qty, unit_price }, currency))
+}
+
+/// The decimal separator of a product's price texts: from the texts that show
+/// it, None when none does or they disagree.
+fn product_comma(breaks: &[J]) -> Option<bool> {
+    let mut seen = breaks.iter().filter_map(|b| s(b, "Price")).filter_map(|t| decimal_comma(&t));
+    let first = seen.next()?;
+    seen.all(|c| c == first).then_some(first)
 }
 
 /// Surface mount from Mouser's category or description ("Dickschichtwiderstände
@@ -602,8 +630,12 @@ pub fn parse_part(v: &J) -> Option<Product> {
     let order_no = s(v, "MouserPartNumber").filter(|n| !n.eq_ignore_ascii_case("N/A"));
     let mut currency: Option<String> = None;
     let mut breaks: Vec<PriceBreak> = Vec::new();
-    for b in v.get("PriceBreaks").and_then(J::as_array).map(Vec::as_slice).unwrap_or_default() {
-        let Some((pb, cur)) = price_break(b) else { continue };
+    let raw_breaks = v.get("PriceBreaks").and_then(J::as_array).map(Vec::as_slice).unwrap_or_default();
+    let comma = product_comma(raw_breaks);
+    // a break whose price cannot be read for sure is left out (a smaller
+    // break's higher price applies, never a price off by a factor of 1000)
+    for b in raw_breaks {
+        let Some((pb, cur)) = price_break(b, comma) else { continue };
         // one currency per product: a break in another one is left out
         match &currency {
             None => currency = Some(cur),

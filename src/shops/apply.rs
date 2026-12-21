@@ -272,7 +272,8 @@ pub async fn create_offer<C: ShopClient>(db: &Db, actor: &Actor, client: &C, req
 /// Offers are stored in euro only: EleLa has no currency column, a price in
 /// dollars would be read as euro.
 fn euro_only(shop: &str, p: &Product) -> Result<()> {
-    if p.currency.eq_ignore_ascii_case(OFFER_CURRENCY) {
+    // without prices there is nothing to store: the caller says so
+    if p.currency.eq_ignore_ascii_case(OFFER_CURRENCY) || p.variations.iter().all(|v| v.breaks.is_empty()) {
         return Ok(());
     }
     Err(invalid(format!(

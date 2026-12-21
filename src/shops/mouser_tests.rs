@@ -207,30 +207,50 @@ fn config_needs_the_key_and_hides_it() {
 
 #[test]
 fn prices_are_parsed_in_any_locale() {
-    // continental: symbol after, comma decimal, dot thousands
-    assert_eq!(parse_price("0,123 €", "EUR"), Some(0.123));
-    assert_eq!(parse_price("1,23 €", "EUR"), Some(1.23));
-    assert_eq!(parse_price("1.234,56 €", "EUR"), Some(1234.56));
-    assert_eq!(parse_price("1.234 €", "EUR"), Some(1234.0));
-    assert_eq!(parse_price("1\u{a0}234,5\u{a0}€", "EUR"), Some(1234.5));
-    assert_eq!(parse_price("0,00271 €", "EUR"), Some(0.00271));
-    // English: symbol before, dot decimal, comma thousands
-    assert_eq!(parse_price("$0.12", "USD"), Some(0.12));
-    assert_eq!(parse_price("$1,234.56", "USD"), Some(1234.56));
-    assert_eq!(parse_price("$1,234", "USD"), Some(1234.0));
-    assert_eq!(parse_price("€0.123", "EUR"), Some(0.123));
-    assert_eq!(parse_price("€1.234", "EUR"), Some(1.234));
-    assert_eq!(parse_price("£2.50", "GBP"), Some(2.5));
-    assert_eq!(parse_price("CHF 1'234.50", "CHF"), Some(1234.5));
-    // without a symbol: the currency decides only the ambiguous case
-    assert_eq!(parse_price("0.5", "EUR"), Some(0.5));
-    assert_eq!(parse_price("1,234", "EUR"), Some(1.234));
-    assert_eq!(parse_price("1,234", "USD"), Some(1234.0));
-    assert_eq!(parse_price("1.234.567", ""), Some(1_234_567.0));
+    let p = |t: &str| parse_price(t, None);
+    // the text shows its decimal separator
+    assert_eq!(p("0,123 €"), Some(0.123));
+    assert_eq!(p("1,23 €"), Some(1.23));
+    assert_eq!(p("1.234,56 €"), Some(1234.56));
+    assert_eq!(p("1\u{a0}234,5\u{a0}€"), Some(1234.5));
+    assert_eq!(p("0,00271 €"), Some(0.00271));
+    assert_eq!(p("€ 0,50"), Some(0.5));
+    assert_eq!(p("$0.12"), Some(0.12));
+    assert_eq!(p("$1,234.56"), Some(1234.56));
+    assert_eq!(p("€0.123"), Some(0.123));
+    assert_eq!(p("£2.50"), Some(2.5));
+    assert_eq!(p("CHF 1'234.50"), Some(1234.5));
+    assert_eq!(p("1.234.567"), Some(1_234_567.0));
+    assert_eq!(p("12 €"), Some(12.0));
+    // one separator with three digits after it: only with the product's other prices, never guessed
+    for t in ["1.234 €", "€ 1,234", "$1,234", "€1.234", "1,234"] {
+        assert_eq!(p(t), None, "{t}");
+        assert_eq!(mouser::decimal_comma(t), None, "{t}");
+    }
+    assert_eq!(parse_price("1.234 €", Some(true)), Some(1234.0));
+    assert_eq!(parse_price("€ 1,234", Some(true)), Some(1.234));
+    assert_eq!(parse_price("$1,234", Some(false)), Some(1234.0));
+    assert_eq!(parse_price("€1.234", Some(false)), Some(1.234));
+    // what the text shows wins over the hint
+    assert_eq!(parse_price("0,50 €", Some(false)), Some(0.5));
     // nothing usable
     for t in ["", "€", "Anfrage", "0,00 €", "-1,00 €"] {
-        assert_eq!(parse_price(t, "EUR"), None, "{t}");
+        assert_eq!(parse_price(t, Some(true)), None, "{t}");
     }
+}
+
+#[test]
+fn ambiguous_prices_follow_the_other_breaks_or_are_left_out() {
+    let part = |breaks: J| mouser::parse_part(&json!({"ManufacturerPartNumber": "X", "MouserPartNumber": "1-X", "PriceBreaks": breaks})).unwrap();
+    // "€ 0,52" tells: comma decimal, so "€ 1,234" is 1.234 (Dutch style), not 1234
+    let p = part(json!([eur(1, "€ 1,234"), eur(10, "€ 0,52")]));
+    assert_eq!(p.variations[0].breaks.iter().map(|b| b.unit_price).collect::<Vec<_>>(), [1.234, 0.52]);
+    // German: "1.234 €" next to "0,10 €" is 1234
+    let p = part(json!([eur(1, "1.234 €"), eur(10, "0,10 €")]));
+    assert_eq!(p.variations[0].breaks[0].unit_price, 1234.0);
+    // nothing tells: the break is left out, RawPrice still counts
+    let p = part(json!([eur(1, "1,234 €"), {"Quantity": 10, "Price": "1,111 €", "RawPrice": 1.111, "Currency": "EUR"}]));
+    assert_eq!(p.variations[0].breaks.iter().map(|b| b.qty).collect::<Vec<_>>(), [10]);
 }
 
 #[test]
@@ -304,6 +324,9 @@ async fn calls_send_the_key_only_as_parameter_and_never_show_it() {
     let enc = percent_encoding::utf8_percent_encode(KEY, percent_encoding::NON_ALPHANUMERIC).to_string();
     let t = c.redact(&format!("error sending request for url (http://x/api/v1/search/keyword?apiKey={enc}) key {KEY}"));
     assert!(!t.contains(KEY) && !t.contains(&enc) && t.contains("apiKey=***"), "{t}");
+    // also echoed in other case or with lower-case escapes
+    let t = c.redact(&format!("{} {}", KEY.to_uppercase(), enc.to_lowercase()));
+    assert_eq!(t, "*** ***");
     // an error text of Mouser that repeats the key: not shown
     m.lock().unwrap().script.push_back((500, vec![], json!({"Errors": [{"Message": format!("Internal error for key {KEY}")}]})));
     let e = c.details("603-RC0603FR-0710KL", true).await.unwrap_err();

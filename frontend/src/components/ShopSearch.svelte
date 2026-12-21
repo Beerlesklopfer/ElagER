@@ -9,7 +9,7 @@
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { qty, money } from '../lib/format.js';
-  import { variationOf } from '../lib/shops.js';
+  import { variationOf, productKey } from '../lib/shops.js';
   import { shopName } from '../lib/shops.svelte.js';
 
   let { shop = 'digikey', query = '', onpick, picked = null, pickLabel = null } = $props();
@@ -51,9 +51,9 @@
         <table class="data">
           <thead><tr><th>{t('shops.mpn')}</th><th>{t('shops.package')}</th><th class="num">{t('shops.stock', { shop: name })}</th><th>{t('shops.breaks')}</th><th></th></tr></thead>
           <tbody>
-            {#each result.products as p (p.mpn + (p.manufacturer ?? ''))}
+            {#each result.products as p (productKey(p))}
               {@const v = shown(p)}
-              <tr class:sel={picked && picked === p.mpn}>
+              <tr class:sel={picked && picked === productKey(p)}>
                 <td>
                   <strong class="mono">{p.mpn}</strong> <span class="muted">{p.manufacturer ?? ''}</span>
                   {#if p.discontinued}<span class="chip warn">{t('shops.discontinued')}</span>{/if}
