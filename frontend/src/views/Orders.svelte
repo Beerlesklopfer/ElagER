@@ -18,6 +18,7 @@
   import PurchaseOrders from '../components/PurchaseOrders.svelte';
   import OrderConfirmations from '../components/OrderConfirmations.svelte';
   import GoodsReceipt from '../components/GoodsReceipt.svelte';
+  import PrepaymentDialog from '../components/PrepaymentDialog.svelte';
 
   let archive = $state(false);
   let q = $state('');
@@ -115,7 +116,9 @@
         const dates = g.list.map((o) => o.sdatum).filter(Boolean).sort();
         const states = [...new Set(g.list.map((o) => o.status ?? 0))];
         const shown = [...new Set(g.list.map(display))];
-        return { ...g, sum: g.list.reduce((s, o) => s + (total(o) ?? 0), 0), first: dates[0] ?? null, last: dates.at(-1) ?? null, status: states.length === 1 ? states[0] : null, shown: shown.length === 1 ? shown[0] : null };
+        // prepayments (Vorkasse, v49): each line carries those of its order (line, purchase order, order number)
+        const vorkasse = Math.max(0, ...g.list.map((o) => Number(o.vorkasse ?? 0)));
+        return { ...g, vorkasse, sum: g.list.reduce((s, o) => s + (total(o) ?? 0), 0), first: dates[0] ?? null, last: dates.at(-1) ?? null, status: states.length === 1 ? states[0] : null, shown: shown.length === 1 ? shown[0] : null };
       })
       .sort((a, b) => (a.last ? 1 : 0) - (b.last ? 1 : 0) || String(b.last ?? '').localeCompare(String(a.last ?? '')) || a.name.localeCompare(b.name) || a.nr.localeCompare(b.nr));
   });
@@ -129,6 +132,15 @@
     if (ordered <= 0) return 0;
     return (total(o) ?? 0) * Math.max(ordered - (o.lager_mengevpesum ?? 0), 0) / ordered;
   };
+  // a prepayment on an order (paid with the order, invoiced later): on its first line –
+  // the server takes supplier and order number from the line
+  let prepayOpen = $state(false);
+  let prepayRef = $state(null);
+  const canPrepay = (g) => !archive && g.list.some((o) => ![3, 6].includes(o.status ?? 0) && sup(o).name);
+  function openPrepay(g) {
+    prepayRef = { bestellen_id: g.list[0].id, label: `${g.name} · ${g.nr || t('orders.no_order_no')}` };
+    prepayOpen = true;
+  }
   const sumAll = $derived(rows.reduce((s, o) => s + openValue(o), 0));
   // expanded orders; while filtering every hit is shown expanded (and can't be folded)
   let expanded = $state({});
@@ -235,9 +247,9 @@
               <td class="mono">{g.nr || t('orders.no_order_no')}</td>
               <td class="mono">{g.first ? date(g.first) : ''}{#if g.last && date(g.last) !== date(g.first)} – {date(g.last)}{/if}</td>
               <td class="num mono">{g.list.length}</td>
-              <td>{#if g.shown}<span class="pill {displayClass(g.shown)}">{t(`orders.display.${g.shown}`)}</span>{:else if g.status !== null}<span class="pill {statusClass(g.status)}">{codeText('bestell_status', g.status)}</span>{:else}<span class="muted">{t('orders.mixed')}</span>{/if}</td>
+              <td>{#if g.shown}<span class="pill {displayClass(g.shown)}">{t(`orders.display.${g.shown}`)}</span>{:else if g.status !== null}<span class="pill {statusClass(g.status)}">{codeText('bestell_status', g.status)}</span>{:else}<span class="muted">{t('orders.mixed')}</span>{/if}{#if g.vorkasse > 0} <span class="pill copper" title={t('prepay.on_order_hint')}>{t('prepay.on_order', { betrag: money(g.vorkasse) })}</span>{/if}</td>
               <td class="num mono strong">{money(g.sum)}</td>
-              <td class="num">{#if !archive && canPutAway(g)}<button class="btn small" onclick={(e) => { e.stopPropagation(); putAway(g); }}>{t('goods_in.book')}</button>{/if}</td>
+              <td class="num">{#if canPrepay(g)}<button class="btn small" title={t('prepay.hint')} onclick={(e) => { e.stopPropagation(); openPrepay(g); }}>{t('prepay.record')}</button>{/if} {#if !archive && canPutAway(g)}<button class="btn small" onclick={(e) => { e.stopPropagation(); putAway(g); }}>{t('goods_in.book')}</button>{/if}</td>
             </tr>
             {#if isOpen(g)}
               <tr class="lines"><td></td><td colspan="7">
@@ -344,6 +356,8 @@
     <button class="btn" type="button" onclick={() => (rcOpen = false)}>{t('common.close')}</button>
   {/snippet}
 </Modal>
+
+<PrepaymentDialog bind:open={prepayOpen} reference={prepayRef} onbooked={() => load()} />
 
 <style>
   .page { padding: var(--s5); display: grid; gap: var(--s4); max-width: 1400px; align-content: start; }

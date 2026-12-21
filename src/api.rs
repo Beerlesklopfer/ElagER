@@ -626,6 +626,8 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/incoming/mails", get(incoming_mails))
         .route("/sales/incoming/mails/{id}/retry", post(incoming_mail_retry))
         .route("/sales/incoming/payments/{booking_id}/cancel", post(incoming_payment_cancel))
+        .route("/sales/prepayments", get(prepayment_list).post(prepayment_book))
+        .route("/sales/prepayments/{id}/cancel", post(prepayment_cancel))
         .route("/sales/incoming/{id}", get(incoming_get).put(incoming_update))
         .route("/sales/incoming/{id}/plan", get(incoming_plan))
         .route("/sales/incoming/{id}/release", post(incoming_release))
@@ -2077,6 +2079,31 @@ async fn incoming_refund(State(st): State<Shared>, User(a): User, Path(id): Path
 async fn incoming_payment_cancel(State(st): State<Shared>, User(a): User, Path(booking_id): Path<i64>, Json(c): Json<PaymentCancel>) -> R<domain::incoming::Booked> {
     confirmed(&Confirm { confirm: c.confirm }, "Zahlung stornieren")?;
     Ok(Json(domain::incoming::cancel_payment(&st.db, &a, booking_id, c.am).await?))
+}
+
+/// Prepayments to suppliers (Vorkasse, v49).
+async fn prepayment_list(State(st): State<Shared>, Query(f): Query<domain::prepayment::Filter>) -> R<Vec<domain::prepayment::Prepayment>> {
+    Ok(Json(domain::prepayment::list(&st.db, &f).await?))
+}
+
+#[derive(Deserialize)]
+struct PrepaymentBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::prepayment::Input,
+}
+
+/// Books a prepayment (on an order, an order number or a document).
+async fn prepayment_book(State(st): State<Shared>, User(a): User, Json(p): Json<PrepaymentBody>) -> R<domain::prepayment::Recorded> {
+    confirmed(&Confirm { confirm: p.confirm }, "Vorkasse buchen")?;
+    Ok(Json(domain::prepayment::record(&st.db, &a, &p.input).await?))
+}
+
+/// Reverses a prepayment as a whole (its reclassification, payment and fee).
+async fn prepayment_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<PaymentCancel>) -> R<domain::prepayment::Recorded> {
+    confirmed(&Confirm { confirm: c.confirm }, "Vorkasse stornieren")?;
+    Ok(Json(domain::prepayment::cancel(&st.db, &a, id, c.am).await?))
 }
 
 async fn incoming_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<PaymentCancel>) -> R<domain::incoming::Booked> {
@@ -7646,6 +7673,9 @@ mod login_tests {
             (Method::GET, "/sales/datev/stammdaten.csv"),
             (Method::GET, "/sales/journal/sheet"),
             (Method::POST, "/sales/incoming/7/attachments"),
+            (Method::GET, "/sales/prepayments"),
+            (Method::POST, "/sales/prepayments"),
+            (Method::POST, "/sales/prepayments/7/cancel"),
             (Method::POST, "/sales/bank/import"),
             (Method::GET, "/sales/bank/lines"),
             (Method::POST, "/sales/bank/lines/7/confirm"),

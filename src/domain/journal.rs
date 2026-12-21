@@ -309,7 +309,8 @@ pub(crate) async fn post(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String>
             Some(d) => {
                 let note = late_note(d);
                 let room = TEXT_MAX.saturating_sub(note.chars().count() + 3);
-                let base = booking_text(&p.text).chars().take(room).collect::<String>();
+                // the note is ASCII: `room` characters are `room` bytes on a SQL_ASCII database
+                let base = tx.schema.fit(&booking_text(&p.text), room);
                 format!("{} ({note})", base.trim_end())
             }
             None => p.text.clone(),
@@ -360,7 +361,8 @@ async fn post_at(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String> {
             opt_int(p.bankkonto_id),
             opt_int(p.gegen_bankkonto_id),
             opt_int(p.storno_von_id),
-            opt_text(&booking_text(&p.text)),
+            // at most 60 characters – on a PostgreSQL database in SQL_ASCII 60 bytes
+            opt_text(&tx.schema.fit(&booking_text(&p.text), TEXT_MAX)),
             Value::Text(period(p.belegdatum)),
         ];
     if let Some(eb) = p.eingangsbeleg_id {

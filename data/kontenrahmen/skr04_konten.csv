@@ -142,7 +142,7 @@ SKR04;1110;Fertige Erzeugnisse (Bestand);aktiv;1;;gnucash
 SKR04;1120;Bestand unfertige Leistungen;aktiv;1;;scka
 SKR04;1140;Waren (Bestand);aktiv;1;;gnucash
 SKR04;1160;Warenbestand;aktiv;1;;scka
-SKR04;1180;Geleistete Anzahlungen auf Vorräte;aktiv;1;;gnucash
+SKR04;1180;Geleistete Anzahlungen auf Vorräte;aktiv;1;;gnucash;1
 SKR04;1181;Geleistete Anzahlungen 7% Vorsteuer;aktiv;1;;gnucash
 SKR04;1182;Geleistete Anzahlungen 5% Vorsteuer;aktiv;1;;gnucash
 SKR04;1184;Geleistete Anzahlungen 16% Vorsteuer;aktiv;1;;gnucash

@@ -356,7 +356,7 @@ async fn upgrade_moves_the_flag() {
     db.reload_schema().await.unwrap();
     assert_eq!(ddl::upgrade(&db).await.unwrap(), Some(47));
     assert_eq!(db.schema().await.elager_ddl_version, Some(ddl::DDL_VERSION));
-    assert_eq!(ddl::DDL_VERSION, 48);
+    assert!(ddl::DDL_VERSION >= 48, "v48 or later (v49: prepayments)");
     let row = |k: &'static str| {
         let db = db.clone();
         async move {

@@ -54,7 +54,7 @@ Grenzfall (Empfehlung in 1.9, Entscheidung in Abschnitt 6).
 | übrige Rust-Module `src/*.rs` (ohne Tests) | 42 | 30 | 7 + `mailapp/` (8 Dateien) | 5 (`api.rs`, `mcp.rs`, `main.rs`, `files.rs`, `settings.rs`) |
 | DDL-Dateien `src/db/ddl*.rs` | 16 | 3 (`ddl.rs` Kern, `ddl_backup.rs`, `ddl_location.rs`) | 13 | – |
 | REST-Routen (`api::router` + `mailapp::api` + `kicadhttp`) | 331 | ≈ 186 | ≈ 143 | 2 (`/projects/{id}/orders` G, `/me/profile` ?) |
-| MCP-Werkzeuge (`mcp.rs` + `mailapp/mcp.rs`) | 214 | 130 | 83 | 1 (`project_orders`) |
+| MCP-Werkzeuge (`mcp.rs` + `mailapp/mcp.rs`) | 224 | 130 | 93 | 1 (`project_orders`) |
 | Svelte-Komponenten `frontend/src/components` | 84 | 60 | 22 | 2 (`ProjectOrders` G, `ProfileSettings` ?) |
 | Svelte-Ansichten `frontend/src/views` | 13 | 11 | 2 (`Sales`, `Mail`) | – |
 | Handbuchseiten `site/content/handbuch` | 17 | 11 | 5 | 1 (`ki-mcp.md`) |
@@ -186,8 +186,8 @@ entfernt alle.
 - **Handbuch** `site/content/handbuch/`: `angebote.md`, `rechnungen.md`,
   `mail.md`, `firmendaten.md` („Betrieb und Adressen einrichten“),
   `verfahrensdokumentation.md` E; `ki-mcp.md` G (Werkzeugliste nach Bereichen,
-  „221 Werkzeuge“); übrige L, darunter `backup-bareos.md`.
-- `site/data/funktionen.toml` (Startseite) nennt 221 Werkzeuge.
+  „224 Werkzeuge“); übrige L, darunter `backup-bareos.md`.
+- `site/data/funktionen.toml` (Startseite) nennt 224 Werkzeuge.
 - **Manpages** `man/{,de,es,fr,pt}/`: `elager.1` (G: `--invoice-dir`, MCP),
   `elager.ini.5` (G: `[Dateien] Rechnungen`, `[Rechnung]`, `[Mail]`),
   `elager-cli.1` (L).

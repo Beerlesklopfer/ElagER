@@ -90,7 +90,7 @@ SKR03;1410;Forderungen aus Lieferungen und Leistungen (ohne Kontokorrent);aktiv;
 SKR03;1450;Forderungen gegen verbundene Unternehmen;aktiv;1;;scka
 SKR03;1460;Forderungen gegen Gesellschafter;aktiv;1;;scka
 SKR03;1500;Sonstige Vermögensgegenstände;aktiv;1;;scka
-SKR03;1510;Forderungen gegen Personal;aktiv;1;;scka
+SKR03;1510;Geleistete Anzahlungen auf Vorräte;aktiv;1;;elager;1
 SKR03;1518;Vorsteuer laufendes Jahr;aktiv;1;;scka
 SKR03;1520;Forderungen gegen GmbH-Gesellschafter;aktiv;1;;scka
 SKR03;1540;Geldtransit;aktiv;1;;scka

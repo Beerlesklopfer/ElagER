@@ -14,6 +14,8 @@
   // the panel below maps each own bank account to its ledger account and books the
   // opening balance once per payment account.
   import Modal from './Modal.svelte';
+  import SearchSelect from './SearchSelect.svelte';
+  import { lookups, loadLookups } from '../lib/lookups.svelte.js';
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { ask, askText } from '../lib/confirm.svelte.js';
@@ -134,6 +136,8 @@
   }
   function pick(l, s) {
     if (s.art === 'geldtransit') return linkTransit(l, s);
+    // a prepayment (Vorkasse) on an order named in the purpose, before its invoice
+    if (s.art === 'vorkasse') return confirmLine(l, { teile: [{ art: 'vorkasse', ...s.vorkasse }], ueberzahlung: false });
     if (s.art === 'kombination') return confirmLine(l, { teile: s.teile.map((x) => ({ art: x.art, id: x.id, betrag: x.betrag })), ueberzahlung: false });
     return confirmLine(l, { art: s.art, id: s.id, ueberzahlung: s.ueberzahlung });
   }
@@ -207,21 +211,30 @@
   $effect(() => { if (!tplOpen) tpl = null; });
   function openTemplate(l) {
     const income = Number(l.betrag) > 0;
-    tpl = { line: l, vorlage: income ? 'privateinlage' : 'nebenkosten', gegenkonto: l.konto === 'kasse' ? 'bank' : 'kasse', gegenBank: '', doppelt: false, datum: l.buchungstag, text: '' };
+    tpl = { line: l, vorlage: income ? 'privateinlage' : 'nebenkosten', gegenkonto: l.konto === 'kasse' ? 'bank' : 'kasse', gegenBank: '', doppelt: false, datum: l.buchungstag, text: '', adr_id: null, auftrag: '' };
     tplOpen = true;
+    if (!income && !lookups.addresses.length) loadLookups().catch(() => {});
   }
-  const templates = $derived(tpl ? (Number(tpl.line.betrag) > 0 ? ['privateinlage', 'geldtransit'] : ['nebenkosten', 'privatentnahme', 'geldtransit']) : []);
+  // vorkasse (v49): a prepayment to a supplier before the invoice, on the line's day
+  const templates = $derived(tpl ? (Number(tpl.line.betrag) > 0 ? ['privateinlage', 'geldtransit'] : ['nebenkosten', 'privatentnahme', 'geldtransit', 'vorkasse']) : []);
+  const supplierOptions = $derived(lookups.addresses.filter((a) => !Number(a.gesperrt)).map((a) => ({ value: a.id, label: a.bezeichnung, hint: a.ort ?? '' })));
   async function submitTemplate(e) {
     e.preventDefault();
     if (!tpl || busy) return;
     const l = tpl.line;
     const body = { confirm: true, vorlage: tpl.vorlage, datum: tpl.datum || null, text: tpl.text.trim() || null };
+    if (tpl.vorlage === 'vorkasse') {
+      // date and account come from the line; the reference: supplier and order number
+      delete body.datum;
+      body.adr_id = tpl.adr_id;
+      body.lieferant_auftrag = tpl.auftrag.trim() || null;
+    }
     if (tpl.vorlage === 'geldtransit') {
       body.gegenkonto = tpl.gegenkonto;
       if (tpl.gegenkonto === 'bank' && tpl.gegenBank) body.gegen_bankkonto_id = Number(tpl.gegenBank);
       body.doppelt = tpl.doppelt;
     }
-    const yes = await ask({ title: t('bank.template'), text: t('bank.template_confirm', { vorlage: t(`ledger.template.${tpl.vorlage}`), betrag: euro(Math.abs(Number(l.betrag))), datum: date(body.datum) }), ok: t('ledger.manual_ok') });
+    const yes = await ask({ title: t('bank.template'), text: t('bank.template_confirm', { vorlage: t(`ledger.template.${tpl.vorlage}`), betrag: euro(Math.abs(Number(l.betrag))), datum: date(body.datum ?? l.buchungstag) }), ok: t('ledger.manual_ok') });
     if (!yes) return;
     busy = true;
     try {
@@ -433,6 +446,7 @@
                   <button class="chip" class:strong={s.konfidenz >= 90} class:early={!!s.hinweis} type="button" title={s.grund} onclick={() => pick(l, s)}>
                     {#if s.art === 'kombination'}{t('bank.combination')}: {s.nummer} · {euro(s.offen)}
                     {:else if s.art === 'geldtransit'}{t('bank.transit_link', { nr: s.nummer })}
+                    {:else if s.art === 'vorkasse'}{t('bank.prepay_chip', { nr: s.nummer, partner: s.partner })}
                     {:else}{docLabel(s)} · {euro(s.offen)}{/if}
                     <span class="conf">{s.konfidenz} %</span>
                   </button>
@@ -572,7 +586,13 @@
         {/each}
         <label class="inline small"><input type="checkbox" bind:checked={tpl.doppelt} /> {t('bank.book_twice')}</label>
       {/if}
-      <label class="field">{t('incoming.doc_date')}<input type="date" bind:value={tpl.datum} max={localToday()} required /></label>
+      {#if tpl.vorlage === 'vorkasse'}
+        <label class="field">{t('incoming.supplier')}<SearchSelect bind:value={tpl.adr_id} options={supplierOptions} empty="—" /></label>
+        <label class="field">{t('prepay.order_no')}<input bind:value={tpl.auftrag} maxlength={TEXT_MAX} required /></label>
+        <p class="small muted">{t('prepay.hint')}</p>
+      {:else}
+        <label class="field">{t('incoming.doc_date')}<input type="date" bind:value={tpl.datum} max={localToday()} required /></label>
+      {/if}
       <label class="field">{t('journal.text')} <span class="small muted">({tpl.text.length}/{TEXT_MAX}; {t('bank.text_default')})</span>
         <input bind:value={tpl.text} maxlength={TEXT_MAX} />
       </label>
