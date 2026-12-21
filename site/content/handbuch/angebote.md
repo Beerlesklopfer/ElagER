@@ -61,6 +61,10 @@ Ein abgeschlossenes Angebot wird nie geändert. **Neue Fassung** legt einen Entw
 
 **Rechnung erstellen** legt einen Rechnungsentwurf mit der Kundenanschrift des Angebots, seinem Projekt und allen Positionen an und öffnet ihn. Das geschieht in einem Schritt mit gesperrtem Angebot: Zwei gleichzeitige Klicks ergeben eine Rechnung. Die Rechnung trägt den Bezug „Bezug: Angebot AN…“ (in der Ansicht als Verweis, im PDF unter dem Projekt). Ein offenes Angebot gilt danach als angenommen. Eine zweite Rechnung aus demselben Angebot verlangt einen eigenen Haken.
 
+## Auftragsbestätigung aus dem Angebot
+
+**Auftragsbestätigung erstellen** legt aus einem abgeschlossenen Angebot einen Entwurf der Auftragsbestätigung an den Kunden an – mit Kunde, Projekt, Positionen, Preisen und Texten. Abweichungen gegenüber dem Angebot markiert ElagER auf der Auftragsbestätigung; mit ihrem Bestätigen gilt ein offenes Angebot als angenommen. Siehe [Verkauf: Auftragsbestätigungen]({{< relref "auftragsbestaetigungen.md" >}}).
+
 ## EleLa
 
 Angebote liegen in EleLas Tabellen `kosten` (Kopf) und `kostenpos` (Positionen), sodass EleLa sie sieht. ElagER schreibt dort Bezeichnung, Adresse, Projekt, Angebots- und Gültigkeitsdatum, Gesamtpreis netto und je Position Nummer, Bezeichnung, Beschreibung, Menge, Einzel- und Gesamtpreis. Status, Nummer, Fassung, Texte, Steuersätze und das Versandprotokoll stehen in den Erweiterungstabellen `elager_angebot*`. Der Betreff eines Entwurfs ist `kosten.Bezeichnung` (in EleLa geändert, sieht ElagER das); beim Abschließen hält ElagER ihn fest, danach ändert EleLa ihn nicht mehr. Löscht EleLa den `kosten`-Satz oder markiert ihn als gelöscht, bleibt ein abgeschlossenes Angebot unverändert sichtbar; ein Entwurf bleibt sichtbar und löschbar, lässt sich aber nicht abschließen, bis EleLa ihn wiederherstellt. Positionen und Beträge liest ElagER aus seinen eigenen Tabellen; ändert jemand sie in EleLa, übernimmt ElagER das nicht. EleLas Spalten `Status`, `Auftrag`, `Rabatt` und `Art` lässt ElagER unberührt.

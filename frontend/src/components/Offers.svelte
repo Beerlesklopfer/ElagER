@@ -231,6 +231,28 @@
     } catch (err) { fail(err); } finally { busy = false; }
   }
 
+  // ---- order confirmation (AB) to the customer ----
+  let abOpen = $state(false);
+  let abAgain = $state(false);
+  let abs = $state([]);
+  async function toAb() {
+    if (!(await confirmReplaced())) return;
+    abAgain = false;
+    try { abs = (await api.get(`/sales/customer-abs${qs({ angebot_id: off.id })}`)).filter((a) => a.status !== 'storniert'); } catch { abs = []; }
+    abOpen = true;
+  }
+  async function doAb(e) {
+    e?.preventDefault();
+    if (busy) return;
+    busy = true;
+    try {
+      const r = await api.post(`/sales/offers/${off.id}/customer-ab`, { confirm: true, erneut: abs.length > 0 && abAgain, trotz_ersetzt: !!replacedBy });
+      abOpen = false;
+      toast(t('cab.made'));
+      go('sales', `abs/${r.id}`);
+    } catch (err) { fail(err); } finally { busy = false; }
+  }
+
   // ---- PDF ----
   let pdfOpen = $state(false);
   let pdfPath = $state('');
@@ -503,6 +525,7 @@
             {:else}
               <button class="btn quiet" onclick={() => setStatus('offen')}>{t('offer.mark_open')}</button>
             {/if}
+            {#if off.status !== 'abgelehnt'}<button class="btn" onclick={toAb} title={t('cab.from_offer_hint')}>{t('cab.create')}</button>{/if}
             {#if off.status !== 'abgelehnt'}<button class="btn primary" onclick={toInvoice}>{t('offer.to_invoice')}</button>{/if}
           </div>
           {#if !mailReady}<p class="small muted">{t('sales.mail_not_set')}</p>{/if}
@@ -590,6 +613,22 @@
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (invOpen = false)}>{t('common.cancel')}</button>
     <button class="btn primary" type="submit" form={`oinv-${uid}`} disabled={busy || (off?.rechnungen.length > 0 && !invAgain)}>{t('offer.to_invoice')}</button>
+  {/snippet}
+</Modal>
+
+<Modal bind:open={abOpen} title={t('cab.create')} width={460}>
+  {#if off}
+    <form id={`oab-${uid}`} class="form" onsubmit={doAb}>
+      <p>{t('cab.from_offer_text', { nr: off.nummer ?? '' })}</p>
+      {#if abs.length}
+        <div class="note warn">{t('cab.has_ab_already')} {#each abs as a, i}{#if i}, {/if}<a href={`#/sales/abs/${a.id}`}>{a.nummer ?? t('cab.status.Entwurf')}</a>{/each}</div>
+        <label class="check"><input type="checkbox" bind:checked={abAgain} /> {t('cab.ab_again')}</label>
+      {/if}
+    </form>
+  {/if}
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => (abOpen = false)}>{t('common.cancel')}</button>
+    <button class="btn primary" type="submit" form={`oab-${uid}`} disabled={busy || (abs.length > 0 && !abAgain)}>{t('cab.create')}</button>
   {/snippet}
 </Modal>
 

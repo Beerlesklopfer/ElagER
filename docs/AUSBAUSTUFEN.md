@@ -186,8 +186,8 @@ entfernt alle.
 - **Handbuch** `site/content/handbuch/`: `angebote.md`, `rechnungen.md`,
   `mail.md`, `firmendaten.md` („Betrieb und Adressen einrichten“),
   `verfahrensdokumentation.md` E; `ki-mcp.md` G (Werkzeugliste nach Bereichen,
-  „224 Werkzeuge“); übrige L, darunter `backup-bareos.md`.
-- `site/data/funktionen.toml` (Startseite) nennt 224 Werkzeuge.
+  „236 Werkzeuge“); übrige L, darunter `backup-bareos.md`.
+- `site/data/funktionen.toml` (Startseite) nennt 236 Werkzeuge.
 - **Manpages** `man/{,de,es,fr,pt}/`: `elager.1` (G: `--invoice-dir`, MCP),
   `elager.ini.5` (G: `[Dateien] Rechnungen`, `[Rechnung]`, `[Mail]`),
   `elager-cli.1` (L).

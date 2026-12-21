@@ -94,6 +94,9 @@ Ergebnis des Vergleichs mit Part-DB, InvenTree, Binner, PartKeepr, KiCost und Ki
 - [ ] Einstellungen → Mail: mehrere Konten mit Zweck (SMTP/IMAP), Passwörter nur in der `elager.ini`, Verbindungstest.
 - [x] Gerber neu erzeugen aus der Platine (#177).
 - [x] Varianten: Stückliste je Variante, 3D-, Gerber- und WebDAV-Ansicht für Varianten.
+- [x] Auftragsbestätigung an Kunden (`feat/kunden-ab`, DDL v50): aus dem Angebot mit einem Klick oder frei/aus einem Projekt, Liefertermin je AB und Position, Anzahlung (Betrag oder Prozent), markierte Abweichungen vom Angebot, Nummernkreis `AB<Jahr>-<NNNN>`, PDF, E-Mail, Materialreservierung, fehlende Teile bestellen, Rechnung aus der AB, Storno.
+- [ ] **Anzahlungsrechnung** zur Auftragsbestätigung: Rechnung über die Anzahlung der AB (§ 14 Abs. 5 UStG, „Anzahlungsrechnung“), in der Schlussrechnung abgezogen; Buchung über erhaltene Anzahlungen. **Übergangslösung bis dahin:** Rechnung aus der AB zieht die Anzahlung als Minusposition „abzüglich Anzahlung laut Auftragsbestätigung AB…“ je Steuersatz ab (abschaltbar, dann mit Warnung) – Steuerberater prüft.
+- [ ] Auftragsbestätigung: als Mail-Entwurf ablegen (wie Rechnung/Angebot; braucht `elager_beleg_entwurf`/`elager_beleg_bearbeiter` mit Beleg `kundenab`), Bestellreferenz der AB in der ZUGFeRD-Rechnung (`SellerOrderReferencedDocument`), Teilrechnungen je Position, Entnahmen ohne Projekt einer AB zuordnen (Reservierung verbrauchen).
 
 ### Finanzbuchhaltung (0.5) – geplant
 Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Storno nur per Gegenbuchung). Gewinnermittlung per EÜR; eine Bilanz erstellt ElagER nicht.

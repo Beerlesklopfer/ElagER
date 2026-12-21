@@ -13,6 +13,7 @@ pub mod boxlabel;
 pub mod cadfiles;
 pub mod chart;
 pub mod codes;
+pub mod customer_ab;
 pub mod delivery;
 pub mod datasheet_text;
 pub mod datasheets;

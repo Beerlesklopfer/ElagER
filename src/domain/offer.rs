@@ -1062,6 +1062,7 @@ fn doc_of(h: &Row, pos: &[OfferLine], c: &invoice::Company, small: bool, datum: 
         projekt,
         einleitung: h.text("einleitung").map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).unwrap_or_else(|| set.intro()),
         angebot: None,
+        auftrag: None,
         kontakt: None,
         ansprechpartner: None,
     }

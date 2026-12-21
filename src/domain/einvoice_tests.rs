@@ -56,6 +56,7 @@ pub(crate) fn sample(small_business: bool) -> Doc {
         projekt: None,
         einleitung: default_intro(DocType::Rechnung).into(),
         angebot: None,
+        auftrag: None,
         kontakt: None,
         ansprechpartner: None,
     }

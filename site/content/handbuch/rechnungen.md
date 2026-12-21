@@ -44,7 +44,7 @@ Die Liste zeigt Nummer, Datum, Kunde, Betrag (bei Entwürfen netto), Status mit 
 
 Den Verkaufspreis eines Projekts (EleLa-Feld) zeigt die Oberfläche von ElagER nicht an. Hat das Projekt keinen, steht die Position mit 0 € im Entwurf; den Preis dann dort eintragen.
 
-**Aus einem Angebot:** Im Bereich **Angebote** legt **Rechnung erstellen** den Entwurf mit Kunde, Projekt und allen Positionen des Angebots an (siehe [Verkauf: Angebote]({{< relref "angebote.md#rechnung-aus-dem-angebot" >}})). Die Rechnung trägt dann den Bezug **„Bezug: Angebot AN…“** – in der Ansicht als Verweis auf das Angebot, im PDF unter dem Projekt. Den Bezug setzt nur dieser Weg; eine frei angelegte Rechnung hat keinen.
+**Aus einem Angebot:** Im Bereich **Angebote** legt **Rechnung erstellen** den Entwurf mit Kunde, Projekt und allen Positionen des Angebots an (siehe [Verkauf: Angebote]({{< relref "angebote.md#rechnung-aus-dem-angebot" >}})). Die Rechnung trägt dann den Bezug **„Bezug: Angebot AN…“** – in der Ansicht als Verweis auf das Angebot, im PDF unter dem Projekt. Ebenso trägt eine Rechnung aus einer Auftragsbestätigung **„Bezug: Auftragsbestätigung AB…“** (siehe [Verkauf: Auftragsbestätigungen]({{< relref "auftragsbestaetigungen.md#rechnung-aus-der-auftragsbestätigung" >}})). Den Bezug setzen nur diese Wege; eine frei angelegte Rechnung hat keinen.
 
 ## Schritt 2: Entwurf bearbeiten
 

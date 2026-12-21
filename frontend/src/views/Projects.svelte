@@ -27,6 +27,7 @@
   import GerberView from '../components/GerberView.svelte';
   import ProjectOrders from '../components/ProjectOrders.svelte';
   import ProjectResult from '../components/ProjectResult.svelte';
+  import ProjectAbs from '../components/ProjectAbs.svelte';
   import ProjectMails from '../components/ProjectMails.svelte';
   import Revisions from '../components/Revisions.svelte';
   import ProjectWiki from '../components/ProjectWiki.svelte';
@@ -452,7 +453,7 @@
   }
   const fotos = $derived(d ? d.fotos.filter((f) => f.hat_bild) : []);
   // "Ergebnis" (revenue less expense from the journal) only with the bookkeeping right
-  const tabs = $derived(['bom', 'sum', 'revisions', 'orders', 'mails', 'wiki', 'docs', 'pictures', 'board3d', 'gerber', 'folder', ...(can('einstellungen') ? ['result'] : [])]);
+  const tabs = $derived(['bom', 'sum', 'revisions', 'orders', 'mails', 'wiki', 'docs', 'pictures', 'board3d', 'gerber', 'folder', ...(can('einstellungen') ? ['abs', 'result'] : [])]);
   // frozen as a version: project and BOM cannot change (EleLa)
   const locked = $derived(!!d?.frozen);
   // the BOM of the line shown: the main line's with the project, a variant's with its own release
@@ -803,6 +804,9 @@
 
       {:else if tab === 'orders'}
         {#key sel}<ProjectOrders projectId={sel} />{/key}
+
+      {:else if tab === 'abs'}
+        {#key sel}<ProjectAbs projectId={sel} />{/key}
 
       {:else if tab === 'result'}
         {#key sel}<ProjectResult projectId={sel} />{/key}
