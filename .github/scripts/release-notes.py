@@ -21,7 +21,8 @@ import argparse
 import re
 import sys
 
-POLICY = "https://elager.bernau.family/en/code-signing-policy/"
+# German notes link the German page (German is the site default, at the root)
+POLICY = "https://elager.bernau.family/code-signing-policy/"
 SITE = "https://elager.bernau.family"
 # GitHub refuses release notes over 125000 characters
 LIMIT = 120000
@@ -33,19 +34,21 @@ PACKAGES = (
     "## Pakete\n\n"
     "Linux: `.deb`, `.rpm`, `tar.gz` (x86_64) für Server und elager-cli, dazu apt- und "
     f"dnf-Paketquellen auf [elager.bernau.family]({SITE}). Windows: Installer und `.zip`. "
-    "macOS: elager-cli. SBOMs, Testbericht und Herkunftsnachweise liegen bei, "
-    "`SHA256SUMS` deckt alle Dateien ab."
+    "macOS: elager-cli. SBOMs und Testbericht liegen bei, `SHA256SUMS` deckt alle "
+    "Dateien ab; Herkunftsnachweise (GitHub-Attestations) prüft "
+    "`gh attestation verify <Datei> -R Beerlesklopfer/ElageR`."
 )
 
 WINDOWS_SIGNED = (
-    "**Windows:** Programme und Installer sind per Authenticode signiert. Kostenlose "
-    "Code-Signatur durch [SignPath.io](https://about.signpath.io/), Zertifikat der "
+    "**Windows:** Programme und Installer (außer dem Deinstaller) sind per Authenticode "
+    "signiert. Kostenlose Code-Signatur durch [SignPath.io](https://about.signpath.io/), "
+    "Zertifikat der "
     f"[SignPath Foundation](https://signpath.org/); siehe [Code signing policy]({POLICY})."
 )
 
 WINDOWS_UNSIGNED = (
     "**Windows:** Die Windows-Dateien sind nicht signiert; Windows Defender kann sie "
-    "fälschlich melden – dann das .zip nehmen. Siehe "
+    "fälschlich melden – für den Server dann das .zip nehmen. Siehe "
     f"[Code signing policy]({POLICY})."
 )
 
@@ -66,8 +69,9 @@ def intro(changelog: str, version: str) -> str:
     return "\n".join(lines).strip()
 
 
-def cut(text: str, tail: str) -> str:
-    """Safety net: over LIMIT characters cut at a line end and append tail."""
+def cut(text: str) -> str:
+    """Safety net: over LIMIT characters cut at a line end and mark the cut
+    with "…" (the caller appends the Changelog link once, at the end)."""
     if len(text) <= LIMIT:
         return text
     out = []
@@ -81,13 +85,12 @@ def cut(text: str, tail: str) -> str:
     # cut inside a code block: close it
     if sum(1 for l in out if l.lstrip().startswith("```")) % 2 == 1:
         body += "\n```"
-    return body + "\n\n…\n\n" + tail
+    return body + "\n\n…"
 
 
 def notes(changelog: str, version: str, tag: str, repo: str, signed: bool) -> str:
     link = f"Alle Änderungen im Einzelnen: [Changelog.md](https://github.com/{repo}/blob/{tag}/Changelog.md)"
-    text = intro(changelog, version) or FALLBACK_INTRO
-    text = cut(text, link)
+    text = cut(intro(changelog, version) or FALLBACK_INTRO)
     windows = WINDOWS_SIGNED if signed else WINDOWS_UNSIGNED
     return f"{text}\n\n{PACKAGES}\n\n{windows}\n\n{link}\n"
 
@@ -103,6 +106,11 @@ def main() -> int:
     a = p.parse_args()
     with open(a.changelog, encoding="utf-8") as f:
         changelog = f.read()
+    if not intro(changelog, a.version):
+        # workflow command: shows as a warning in the run; stdout only when
+        # the notes go to a file, so they are never mixed with it
+        print(f"::warning::Changelog: keine Einleitung für ## [{a.version}] gefunden",
+              file=sys.stdout if a.out else sys.stderr)
     text = notes(changelog, a.version, a.tag, a.repo, a.signed.strip().lower() == "true")
     if a.out:
         with open(a.out, "w", encoding="utf-8") as f:
