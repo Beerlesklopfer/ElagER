@@ -16,9 +16,20 @@
   <meta property="og:url" content="{{ .Permalink }}">
   {{- /* every line is its own page: older handbooks stay findable */}}
   <link rel="canonical" href="{{ .Permalink }}">
+  {{- /* translations of this page; German is the default (x-default) */}}
+  {{- if .IsTranslated }}
+  {{- range partial "sprachen.html" . }}
+  {{- if .genau }}
+  <link rel="alternate" hreflang="{{ .locale }}" href="{{ .url }}">
+  {{- if eq .lang (index hugo.Sites 0).Language.Lang }}
+  <link rel="alternate" hreflang="x-default" href="{{ .url }}">
+  {{- end }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
 </head>
 <body>
-  <a class="skip" href="#inhalt">Zum Inhalt</a>
+  <a class="skip" href="#inhalt">{{ T "zum_inhalt" }}</a>
   {{- partial "statistik-leiste.html" . }}
   <div class="blatt">
     {{ partial "header.html" . }}

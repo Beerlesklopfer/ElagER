@@ -3,72 +3,54 @@
 {{ define "main" }}
 <main id="inhalt">
   <section class="abschnitt" aria-labelledby="start-titel">
-    <h1 id="start-titel">Was ist ElagER?</h1>
+    <h1 id="start-titel">{{ T "start_titel" }}</h1>
     {{- range first 1 hugo.Data.galerie.bild }}
+    {{- $titel := index . (printf "titel_%s" site.Language.Lang) | default .titel }}
     <a class="vorschau" href="#bild-1">
-      <img src="{{ printf "img/screens/%s" .datei | relURL }}" alt="{{ .titel }}" width="360" height="225">
-      <span>{{ .titel }}</span>
+      <img src="{{ printf "img/screens/%s" .datei | relURL }}" alt="{{ $titel }}" width="360" height="225">
+      <span>{{ $titel }}</span>
     </a>
     {{- end }}
-    <p>
-      ElagER arbeitet direkt auf einer bestehenden <strong>EleLa-Datenbank</strong> (SQLite, PostgreSQL,
-      MySQL/MariaDB). EleLa kann parallel weiterlaufen: Tabellen, Spalten, IDs und Lagerbuchungen werden
-      so geschrieben, wie EleLa sie erwartet.
-    </p>
-    <h2 id="ueber-dieses-projekt">Über dieses Projekt</h2>
+    {{- /* the prose of the introduction is in the front matter of
+           content/_index.<lang>.md, the strings of the layout in i18n/ */}}
+    {{ with .Params.einleitung }}{{ $.RenderString (dict "display" "block") . }}{{ end }}
+    {{- with .Params.projekt }}
+    <h2 id="ueber-dieses-projekt">{{ $.Params.projekt_titel }}</h2>
     <ul>
-      <li><strong>Ein Werkzeug für einen Freiberufler.</strong> ElagER ist für den eigenen Bedarf eines Freiberuflers in der
-        Elektrotechnik entstanden: Werkstatt, Lager, Projekte, Angebote, Rechnungen, Bestellungen und
-        Einnahmen-Überschuss-Rechnung. Es ist kein allgemeines ERP und kein kommerzielles Produkt.</li>
-      <li><strong>Unabhängiges Projekt.</strong> ElagER ist kein Produkt von MmVisual, dem Autor von EleLa, und wird
-        von dort weder geprüft noch unterstützt. Fragen und Fehlermeldungen zu ElagER bitte in die
-        <a href="{{ site.Params.repo }}/issues">Issues des Projekts auf GitHub</a>, nicht an den EleLa-Autor.</li>
-      <li><strong>Mit KI entwickelt.</strong> Große Teile von Code, Tests und Dokumentation sind mit einem
-        KI-Assistenten (Claude von Anthropic) entstanden; der Autor prüft und verantwortet die Änderungen.</li>
-      <li><strong>Keine Steuer- oder Rechtsberatung.</strong> Buchhaltung, EÜR, DATEV-Export und Prognosen sind
-        Hilfsmittel; Kontenzuordnungen sind mit der Steuerberatung abzustimmen. ElagER ist nicht GoBD-zertifiziert;
-        die Verfahrensdokumentation erstellt jeder Betrieb selbst (<a href="{{ "handbuch/verfahrensdokumentation/" | relURL }}">Vorlage</a>).</li>
-      <li><strong>Eingriff in die EleLa-Datenbank.</strong> ElagER legt eigene Tabellen sowie Trigger und Prozeduren
-        in der EleLa-Datenbank an; die Trigger wirken auch, wenn EleLa schreibt. Spalten der EleLa-Tabellen bleiben
-        unverändert, EleLa kann parallel weiterlaufen. <code>elager db uninstall</code> entfernt Trigger und
-        Prozeduren; Tabellen mit Nutzdaten wie Rechnungen und Buchungen bleiben. Vorher sichern.</li>
-      <li><strong>Ohne Gewähr, eingeschränkter Support.</strong> Nutzung auf eigenes Risiko (AGPL-3.0). Fehlerberichte
-        sind willkommen; Hilfe im Rahmen der verfügbaren Zeit, ohne Zusage für Support oder fremde Anforderungen.</li>
+      {{- range . }}
+      <li>{{ $.RenderString . }}</li>
+      {{- end }}
     </ul>
-    <p>
-      Dazu kommen eine Web-Oberfläche für Lager, Bestellungen und Projekte und eine
-      <strong>KI-Schnittstelle (MCP)</strong>, über die ein Sprachmodell Bauteile sucht, Bestand bucht
-      und Etiketten druckt. Ein einzelnes Programm enthält Datenbank-Kern, REST-API, Web-Oberfläche und MCP-Server.
-    </p>
-    <p>
-      Auf einem zentralen Server hält ElagER außerdem die KiCad-Projekte, die eigenen KiCad-Bibliotheken und
-      die Firmware als Git-Repositories. Auf jedem Arbeitsplatz holt das kleine Programm <code>elager-cli</code>
-      ein Projekt per Klick im Browser, sperrt es, startet KiCad und lädt die Änderungen danach wieder hoch.
-      Wie das zusammenspielt, steht im <a href="{{ "handbuch/" | relURL }}">Handbuch</a>.
-    </p>
+    {{- end }}
+    {{ with .Params.einleitung2 }}{{ $.RenderString (dict "display" "block") . }}{{ end }}
     <p class="kasten">
-      <a class="gross" href="{{ site.Params.releases }}">Neueste Version herunterladen</a><br>
-      Für Linux (.deb, .rpm, tar.gz) und Windows (Setup, .zip), freie Software unter AGPL-3.0.
+      <a class="gross" href="{{ site.Params.releases }}">{{ T "herunterladen_gross" }}</a><br>
+      {{ T "herunterladen_klein" }}
     </p>
   </section>
 
   <section id="funktionen" class="abschnitt" aria-labelledby="funktionen-titel">
-    <h2 id="funktionen-titel">Funktionen</h2>
+    <h2 id="funktionen-titel">{{ T "funktionen_titel" }}</h2>
     <ul class="funktionen">
       {{- range hugo.Data.funktionen.eintrag }}
-      <li><strong>{{ .titel }}:</strong> {{ .text | markdownify }}</li>
+      {{- $titel := index . (printf "titel_%s" site.Language.Lang) | default .titel }}
+      {{- $text := index . (printf "text_%s" site.Language.Lang) | default .text }}
+      <li><strong>{{ $titel }}:</strong> {{ $text | markdownify }}</li>
       {{- end }}
     </ul>
   </section>
 
+  {{- /* the handbook is German only: from the English page its chapters
+         come from the German site */}}
+  {{- $hb := site.GetPage "/handbuch" }}
+  {{- if not $hb }}{{ range hugo.Sites }}{{ if eq .Language.Lang "de" }}{{ $hb = .GetPage "/handbuch" }}{{ end }}{{ end }}{{ end }}
   <section id="handbuch" class="abschnitt" aria-labelledby="handbuch-titel">
-    <h2 id="handbuch-titel">Handbuch</h2>
+    <h2 id="handbuch-titel">{{ T "handbuch_titel" }}</h2>
     <p>
-      Das <a href="{{ "handbuch/" | relURL }}">Handbuch</a> beschreibt ElagER ausführlich: für alle, die damit ihr
-      Lager führen und in KiCad entwickeln, und für alle, die den Server einrichten.
+      {{ T "handbuch_text" (dict "url" ("handbuch/" | relURL)) | safeHTML }}
     </p>
-    {{- with site.GetPage "/handbuch" }}
-    <ol class="hb-kapitel">
+    {{- with $hb }}
+    <ol class="hb-kapitel"{{ if ne site.Language.Lang "de" }} lang="de"{{ end }}>
       {{- range .RegularPages.ByWeight }}
       <li>
         <a href="{{ .RelPermalink }}">{{ .Title }}</a>
@@ -80,16 +62,17 @@
   </section>
 
   <section id="galerie" class="abschnitt" aria-labelledby="galerie-titel">
-    <h2 id="galerie-titel">Galerie</h2>
+    <h2 id="galerie-titel">{{ T "galerie_titel" }}</h2>
     {{- $bilder := hugo.Data.galerie.bild }}
     {{- if $bilder }}
-    <p>Zum Vergrößern ein Bild anklicken.</p>
+    <p>{{ T "galerie_hinweis" }}</p>
     <ul class="galerie">
       {{- range $i, $b := $bilder }}
+      {{- $titel := index $b (printf "titel_%s" site.Language.Lang) | default $b.titel }}
       <li>
         <a href="#bild-{{ add $i 1 }}">
-          <img src="{{ printf "img/screens/%s" $b.datei | relURL }}" alt="{{ $b.titel }}" loading="lazy" width="320" height="200">
-          <span>{{ $b.titel }}</span>
+          <img src="{{ printf "img/screens/%s" $b.datei | relURL }}" alt="{{ $titel }}" loading="lazy" width="320" height="200">
+          <span>{{ $titel }}</span>
         </a>
       </li>
       {{- end }}
@@ -97,16 +80,17 @@
     {{- $n := len $bilder }}
     {{- range $i, $b := $bilder }}
     {{- $nr := add $i 1 }}
-    <div class="lightbox" id="bild-{{ $nr }}" role="dialog" aria-label="{{ $b.titel }}">
+    {{- $titel := index $b (printf "titel_%s" site.Language.Lang) | default $b.titel }}
+    <div class="lightbox" id="bild-{{ $nr }}" role="dialog" aria-label="{{ $titel }}">
       <a class="lb-hintergrund" href="#galerie" tabindex="-1" aria-hidden="true"></a>
       <figure>
-        <img src="{{ printf "img/screens/%s" $b.datei | relURL }}" alt="{{ $b.titel }}" loading="lazy">
+        <img src="{{ printf "img/screens/%s" $b.datei | relURL }}" alt="{{ $titel }}" loading="lazy">
         <figcaption>
-          {{ $b.titel }} ({{ $nr }} von {{ $n }})
+          {{ $titel }} ({{ T "bild_von" (dict "nr" $nr "n" $n) }})
           <span class="lb-knoepfe">
-            {{- if gt $nr 1 }}<a href="#bild-{{ sub $nr 1 }}">Voriges Bild</a>{{ end }}
-            {{- if lt $nr $n }}<a href="#bild-{{ add $nr 1 }}">Nächstes Bild</a>{{ end }}
-            <a href="#galerie">Schließen</a>
+            {{- if gt $nr 1 }}<a href="#bild-{{ sub $nr 1 }}">{{ T "bild_voriges" }}</a>{{ end }}
+            {{- if lt $nr $n }}<a href="#bild-{{ add $nr 1 }}">{{ T "bild_naechstes" }}</a>{{ end }}
+            <a href="#galerie">{{ T "bild_schliessen" }}</a>
           </span>
         </figcaption>
       </figure>
@@ -119,68 +103,71 @@
       });
     </script>
     {{- else }}
-    <p>Bildschirmfotos der Oberfläche folgen.</p>
+    <p>{{ T "galerie_folgt" }}</p>
     {{- end }}
   </section>
 
   <section id="download" class="abschnitt" aria-labelledby="download-titel">
-    <h2 id="download-titel">Download</h2>
+    <h2 id="download-titel">{{ T "download_titel" }}</h2>
+    {{- $signatur := site.GetPage "/code-signing-policy" }}
     {{- with site.Params.version }}
     {{- $v := . }}
     {{- $base := printf "%s/releases/download/v%s/" site.Params.repo $v }}
-    <p>Aktuelle Version: <strong>{{ $v }}</strong>, alles für 64-Bit-Systeme (x86_64).</p>
+    <p>{{ T "download_aktuell" (dict "v" $v) | safeHTML }}</p>
     <div class="tabelle">
     <table class="downloads">
-      <thead><tr><th scope="col">System</th><th scope="col">Datei</th><th scope="col">Hinweis</th></tr></thead>
+      <thead><tr><th scope="col">{{ T "dl_system" }}</th><th scope="col">{{ T "dl_datei" }}</th><th scope="col">{{ T "dl_hinweis" }}</th></tr></thead>
       <tbody>
         <tr>
-          <td>Windows 10 und 11</td>
-          <td><a href="{{ $base }}elager-{{ $v }}-windows-x86_64-setup.exe">Installationsprogramm (.exe)</a></td>
-          <td>empfohlen, siehe <a href="#windows">Windows</a></td>
+          <td>{{ T "dl_win" }}</td>
+          <td><a href="{{ $base }}elager-{{ $v }}-windows-x86_64-setup.exe">{{ T "dl_win_datei" }}</a></td>
+          <td>{{ T "dl_win_hinweis" | safeHTML }}</td>
         </tr>
         <tr>
-          <td>Windows ohne Installation</td>
-          <td><a href="{{ $base }}elager-{{ $v }}-windows-x86_64.zip">Programm als .zip</a></td>
-          <td>Inhalt neben die <code>EleLa.ini</code> kopieren, siehe <a href="#windows">Windows</a></td>
+          <td>{{ T "dl_winzip" }}</td>
+          <td><a href="{{ $base }}elager-{{ $v }}-windows-x86_64.zip">{{ T "dl_winzip_datei" }}</a></td>
+          <td>{{ T "dl_winzip_hinweis" | safeHTML }}</td>
         </tr>
         <tr>
-          <td>Debian, Ubuntu</td>
-          <td><a href="{{ $base }}elager_{{ $v }}_amd64.deb">Paket (.deb)</a></td>
-          <td>besser über die <a href="#debian-und-ubuntu-apt">apt-Quelle</a>, dann kommen Updates mit <code>apt upgrade</code></td>
+          <td>{{ T "dl_deb" }}</td>
+          <td><a href="{{ $base }}elager_{{ $v }}_amd64.deb">{{ T "dl_deb_datei" }}</a></td>
+          <td>{{ T "dl_deb_hinweis" | safeHTML }}</td>
         </tr>
         <tr>
-          <td>Fedora, RHEL</td>
-          <td><a href="{{ $base }}elager-{{ $v }}-1.x86_64.rpm">Paket (.rpm)</a></td>
-          <td>besser über die <a href="#fedora-und-rhel-dnf">dnf-Quelle</a></td>
+          <td>{{ T "dl_rpm" }}</td>
+          <td><a href="{{ $base }}elager-{{ $v }}-1.x86_64.rpm">{{ T "dl_rpm_datei" }}</a></td>
+          <td>{{ T "dl_rpm_hinweis" | safeHTML }}</td>
         </tr>
         <tr>
-          <td>andere Linux-Systeme</td>
-          <td><a href="{{ $base }}elager-{{ $v }}-linux-x86_64.tar.gz">Archiv (.tar.gz)</a></td>
-          <td>siehe <a href="#archiv-tar-gz">Archiv</a></td>
+          <td>{{ T "dl_tar" }}</td>
+          <td><a href="{{ $base }}elager-{{ $v }}-linux-x86_64.tar.gz">{{ T "dl_tar_datei" }}</a></td>
+          <td>{{ T "dl_tar_hinweis" | safeHTML }}</td>
         </tr>
         <tr>
-          <td>Prüfsummen</td>
+          <td>{{ T "dl_summen" }}</td>
           <td><a href="{{ $base }}SHA256SUMS">SHA256SUMS</a></td>
-          <td>siehe <a href="#download-pruefen">Download prüfen</a></td>
+          <td>{{ T "dl_summen_hinweis" | safeHTML }}</td>
         </tr>
       </tbody>
     </table>
     </div>
     <p>
-      Versionshinweise und Zwischenstände stehen beim <a href="{{ site.Params.releases }}">Release auf GitHub</a>,
-      frühere Versionen unter <a href="{{ site.Params.repo }}/releases">alle Releases</a>.
+      {{ T "dl_releases" (dict "latest" site.Params.releases "all" (printf "%s/releases" site.Params.repo)) | safeHTML }}
     </p>
     {{- else }}
     <p>
-      Alle Pakete liegen bei den <a href="{{ site.Params.releases }}">Releases auf GitHub</a>
-      (<a href="{{ site.Params.repo }}/releases">ältere Versionen</a>). Unter Debian, Ubuntu, Fedora
-      und RHEL geht es bequemer über die Paketquellen, siehe Installation.
+      {{ T "dl_ohne_version" (dict "latest" site.Params.releases "all" (printf "%s/releases" site.Params.repo)) | safeHTML }}
+    </p>
+    {{- end }}
+    {{- with $signatur }}
+    <p id="code-signatur" class="kasten">
+      {{ T "dl_signatur" (dict "url" .RelPermalink) | safeHTML }}
     </p>
     {{- end }}
   </section>
 
   <section id="installation" class="abschnitt" aria-labelledby="installation-titel">
-    <h2 id="installation-titel">Installation</h2>
+    <h2 id="installation-titel">{{ T "installation_titel" }}</h2>
     <div class="text">
       {{ .Content }}
     </div>

@@ -1,5 +1,28 @@
 ---
 title: "ElagER – Werkstatt- und Verkaufsverwaltung für Elektrotechnik"
+# Introduction of the home page (layouts/home.html), Markdown; the body
+# below is the section "Installation". English: _index.en.md
+einleitung: |
+  ElagER arbeitet direkt auf einer bestehenden **EleLa-Datenbank** (SQLite, PostgreSQL,
+  MySQL/MariaDB). EleLa kann parallel weiterlaufen: Tabellen, Spalten, IDs und Lagerbuchungen werden
+  so geschrieben, wie EleLa sie erwartet.
+projekt_titel: "Über dieses Projekt"
+projekt:
+  - "**Ein Werkzeug für einen Freiberufler.** ElagER ist für den eigenen Bedarf eines Freiberuflers in der Elektrotechnik entstanden: Werkstatt, Lager, Projekte, Angebote, Rechnungen, Bestellungen und Einnahmen-Überschuss-Rechnung. Es ist kein allgemeines ERP und kein kommerzielles Produkt."
+  - "**Unabhängiges Projekt.** ElagER ist kein Produkt von MmVisual, dem Autor von EleLa, und wird von dort weder geprüft noch unterstützt. Fragen und Fehlermeldungen zu ElagER bitte in die [Issues des Projekts auf GitHub](https://github.com/Beerlesklopfer/ElageR/issues), nicht an den EleLa-Autor."
+  - "**Mit KI entwickelt.** Große Teile von Code, Tests und Dokumentation sind mit einem KI-Assistenten (Claude von Anthropic) entstanden; der Autor prüft und verantwortet die Änderungen."
+  - "**Keine Steuer- oder Rechtsberatung.** Buchhaltung, EÜR, DATEV-Export und Prognosen sind Hilfsmittel; Kontenzuordnungen sind mit der Steuerberatung abzustimmen. ElagER ist nicht GoBD-zertifiziert; die Verfahrensdokumentation erstellt jeder Betrieb selbst ([Vorlage](/handbuch/verfahrensdokumentation/))."
+  - "**Eingriff in die EleLa-Datenbank.** ElagER legt eigene Tabellen sowie Trigger und Prozeduren in der EleLa-Datenbank an; die Trigger wirken auch, wenn EleLa schreibt. Spalten der EleLa-Tabellen bleiben unverändert, EleLa kann parallel weiterlaufen. `elager db uninstall` entfernt Trigger und Prozeduren; Tabellen mit Nutzdaten wie Rechnungen und Buchungen bleiben. Vorher sichern."
+  - "**Ohne Gewähr, eingeschränkter Support.** Nutzung auf eigenes Risiko (AGPL-3.0). Fehlerberichte sind willkommen; Hilfe im Rahmen der verfügbaren Zeit, ohne Zusage für Support oder fremde Anforderungen."
+einleitung2: |
+  Dazu kommen eine Web-Oberfläche für Lager, Bestellungen und Projekte und eine
+  **KI-Schnittstelle (MCP)**, über die ein Sprachmodell Bauteile sucht, Bestand bucht
+  und Etiketten druckt. Ein einzelnes Programm enthält Datenbank-Kern, REST-API, Web-Oberfläche und MCP-Server.
+
+  Auf einem zentralen Server hält ElagER außerdem die KiCad-Projekte, die eigenen KiCad-Bibliotheken und
+  die Firmware als Git-Repositories. Auf jedem Arbeitsplatz holt das kleine Programm `elager-cli`
+  ein Projekt per Klick im Browser, sperrt es, startet KiCad und lädt die Änderungen danach wieder hoch.
+  Wie das zusammenspielt, steht im [Handbuch](/handbuch/).
 ---
 
 ### Debian und Ubuntu (apt) {#debian-und-ubuntu-apt}
@@ -37,7 +60,7 @@ Pakete und Paketliste sind signiert (`gpgcheck=1`, `repo_gpgcheck=1`); dnf fragt
 ### Windows {#windows}
 
 1. Das Installationsprogramm `elager-<version>-windows-x86_64-setup.exe` aus dem Download laden und starten.
-2. Das Programm ist noch nicht signiert. Windows SmartScreen meldet deshalb „Der Computer wurde durch Windows geschützt“: auf **Weitere Informationen** und dann **Trotzdem ausführen** klicken. Wer sichergehen will, prüft vorher die Prüfsumme (siehe unten).
+2. Das Programm ist noch nicht signiert (die Signatur über die SignPath Foundation ist beantragt, siehe [Code signing policy](/code-signing-policy/)). Windows SmartScreen meldet deshalb „Der Computer wurde durch Windows geschützt“: auf **Weitere Informationen** und dann **Trotzdem ausführen** klicken. Wer sichergehen will, prüft vorher die Prüfsumme (siehe unten).
 3. Das Setup fragt, ob ElagER nur für den eigenen Benutzer (ohne Administratorrechte) oder für alle Benutzer installiert wird, und bietet auf Wunsch eine Verknüpfung auf dem Desktop an.
 4. ElagER aus dem Startmenü starten. Es läuft im Hintergrund und öffnet die Oberfläche im Browser unter `http://127.0.0.1:8484`.
 

@@ -6,6 +6,8 @@
 baseURL = "https://elager.bernau.family/"
 locale = "de"
 defaultContentLanguage = "de"
+# German stays at the root (/, /impressum/, /handbuch/ ...), English under /en/
+defaultContentLanguageInSubdir = false
 title = "ElagER"
 # "section" stays on for the handbook (content/handbuch/)
 disableKinds = ["taxonomy", "term", "RSS"]
@@ -15,6 +17,21 @@ enableRobotsTXT = true
 description = "ElagER – Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa, mit Web-Oberfläche und KI-Schnittstelle (MCP). Freie Software unter AGPL-3.0."
 repo = "https://github.com/Beerlesklopfer/ElageR"
 releases = "https://github.com/Beerlesklopfer/ElageR/releases/latest"
+
+# Languages: German is the default and authoritative (the handbook is German
+# only); English for visitors abroad. Strings of the layouts: i18n/<lang>.toml.
+[languages.de]
+label = "Deutsch"
+locale = "de"
+weight = 1
+
+[languages.en]
+label = "English"
+locale = "en"
+weight = 2
+
+[languages.en.params]
+description = "ElagER – workshop and sales management for electrical engineering, drop-in compatible with EleLa, with web interface and AI interface (MCP). Free software under AGPL-3.0."
 
 # visitor statistics, see layouts/_partials/matomo.html; remove to switch off
 [params.matomo]
