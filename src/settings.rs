@@ -651,7 +651,7 @@ pub const ELAGER: &[Param] = &[
     pe("LCSC", "Key", SECRET, ""),
     pe("LCSC", "Secret", SECRET, ""),
     // AI chat in the camera window: endpoints are sections [KI <name>] with
-    // Url, ApiKey, Modell, CA and the models Modell<N>[.Name|.Kann|.Rollen] (read on every request)
+    // Typ, Url, ApiKey, Modell, CA and the models Modell<N>[.Name|.Kann|.Rollen|.Effort] (read on every request)
     pe("KI", "Standard", TEXT, ""),
     pe("KI", "Suche", TEXT, ""),
     // reading scanned incoming invoices by AI (crate::belegocr): off unless 1; server
@@ -679,11 +679,11 @@ fn ki_identity(section: &str) -> Option<String> {
     ki_endpoint_name(section).map(|n| n.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase())
 }
 
-/// A model key of an endpoint section: `modell<N>` or `modell<N>.name|kann|rollen` (lower case).
+/// A model key of an endpoint section: `modell<N>` or `modell<N>.name|kann|rollen|effort` (lower case).
 fn is_model_key(k: &str) -> bool {
     let Some(rest) = k.strip_prefix("modell") else { return false };
     let (num, field) = rest.split_once('.').unwrap_or((rest, ""));
-    !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit()) && matches!(field, "" | "name" | "kann" | "rollen")
+    !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit()) && matches!(field, "" | "name" | "kann" | "rollen" | "effort")
 }
 
 /// Kind of the known keys of an endpoint section `[KI <name>]` (the section
@@ -691,7 +691,7 @@ fn is_model_key(k: &str) -> bool {
 fn ki_kind(section: &str, key: &str) -> Option<Kind> {
     ki_endpoint_name(section)?;
     match key.to_ascii_lowercase().as_str() {
-        "url" | "modell" => Some(TEXT),
+        "url" | "modell" | "typ" => Some(TEXT),
         k if is_model_key(k) => Some(TEXT),
         "apikey" => Some(SECRET),
         "ca" => Some(ANY_FILE),
@@ -987,11 +987,17 @@ fn check_ki_keys_kept(before: &IniDoc, after: &IniDoc, renames: &[Rename]) -> Re
         if key.is_empty() || val(before, old_sec, "ApiKey") != key {
             continue; // no key, or entered anew in this save
         }
-        let new_url = val(after, sec, "Url");
+        // where the key goes: the address, or for the Claude API without one its default
+        let target = |d: &IniDoc, s: &str| match val(d, s, "Url") {
+            u if !u.is_empty() => u,
+            _ if crate::aichat::ApiKind::parse(Some(&val(d, s, "Typ"))) == crate::aichat::ApiKind::Anthropic => crate::aichat::claude::DEFAULT_URL.to_string(),
+            _ => String::new(),
+        };
+        let new_url = target(after, sec);
         if new_url.is_empty() {
             continue; // no address: the key goes nowhere
         }
-        let old_url = val(before, old_sec, "Url");
+        let old_url = target(before, old_sec);
         let old = (!old_url.is_empty()).then(|| url_origin(&old_url)).flatten();
         if old.is_none() || old != url_origin(&new_url) {
             bail!(crate::domain::DomainError::Invalid(format!("[{sec}] Adresse geändert: bitte den API-Schlüssel neu eingeben (oder entfernen)")));

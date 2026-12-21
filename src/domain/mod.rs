@@ -74,6 +74,7 @@ pub mod scancode;
 pub mod search;
 pub mod sheet;
 pub mod stock;
+pub mod storein;
 pub mod stockvalue;
 pub mod validate;
 pub mod variants;

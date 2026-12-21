@@ -6,6 +6,8 @@
 //! `/chat/completions`). A scan (PDF without text, photo) has no e-invoice data,
 //! so `domain::incoming::prefill` would leave every field empty.
 //!
+//! * A server with `Typ=Anthropic` (Claude API) is asked through
+//!   `aichat::claude::ask_once` (pages as base64 pictures, adaptive thinking).
 //! * Settings (`[KI]` of the ElageR.ini, like the other AI settings): `Belege`
 //!   (1 = read scans automatically; default off), `BelegeServer` (the server,
 //!   empty = `[KI] Standard`), `BelegeModell` (empty = the server's model with
@@ -513,6 +515,19 @@ Antworte NUR mit kompaktem JSON, ohne Erklärung, ohne Markdown. Fehlt etwas ode
 /// Reads the pages with the model (as many as fit its context): the parsed and checked fields.
 pub async fn read_pages(cfg: &Config, pages: Vec<Page>) -> Result<Parsed> {
     let (pages, total) = fit_pages(pages, cfg.context)?;
+    if cfg.ep.typ == aichat::ApiKind::Anthropic {
+        // the Claude API (Typ=Anthropic): one question with the pages as pictures
+        let urls: Vec<String> = pages.iter().map(|p| p.url.clone()).collect();
+        let a = aichat::claude::ask_once(&cfg.ep, &cfg.model, PROMPT, &urls, DOC_TIMEOUT).await.map_err(|e| anyhow!(aichat::masked(format!("KI „{}“: {e:#}", cfg.ep.name), cfg.ep.key.as_deref())))?;
+        if a.cut && json_of(&a.text).is_err() {
+            bail!("Die Antwort der KI wurde nach {} Tokens abgeschnitten (zu viele Positionen oder zu hohe Effort-Stufe)", aichat::claude::MAX_TOKENS);
+        }
+        let mut p = parse(&a.text)?;
+        if pages.len() < total {
+            p.hinweise.push(format!("Nur {} von {total} Seiten per KI gelesen (Kontextfenster {} Tokens)", pages.len(), cfg.context));
+        }
+        return Ok(p);
+    }
     let headers: Vec<(&str, String)> = cfg.ep.key.iter().map(|k| ("authorization", format!("Bearer {k}"))).collect();
     let mut content = vec![json!({"type": "text", "text": PROMPT})];
     content.extend(pages.iter().map(|p| json!({"type": "image_url", "image_url": {"url": p.url}})));

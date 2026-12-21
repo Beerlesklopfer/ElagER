@@ -276,15 +276,6 @@ export function clearChat() {
   send({ type: 'chat_clear' });
 }
 
-/** Asks the AI (it picks the request up when it next looks, ui_requests). */
-export function askAI(text, camera = null) {
-  if (ws?.readyState !== WebSocket.OPEN) return false;
-  Object.assign(askState, { id: null, state: 'sending', error: '' });
-  askTimer = setTimeout(() => askState.state === 'sending' && setAsk('lost'), 10000);
-  send({ type: 'ask', text, camera });
-  return true;
-}
-
 export function startRemote() {
   if (!stopped && ws) return;
   stopped = false;

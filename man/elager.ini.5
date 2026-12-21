@@ -1232,7 +1232,32 @@ BelegeKontext=32768
 .EE
 .SS [KI <Name>]
 .PP
-One section per AI server with an OpenAI-compatible API (e.g. LM Studio, Ollama, a local server); the name after \fBKI \fR is the server's name, e.g. \fB[KI Lokal]\fR. A section without \fB[KI <Name>] Url\fR is ignored. The settings page refuses a second section whose name differs only in case or repeated blanks.
+One section per AI server: with an OpenAI-compatible API (e.g. LM Studio, Ollama, a local server) or, with \fB[KI <Name>] Typ\fR\fB=Anthropic\fR, the Claude API; the name after \fBKI \fR is the server's name, e.g. \fB[KI Lokal]\fR or \fB[KI Claude]\fR. An OpenAI-compatible section without \fB[KI <Name>] Url\fR is ignored. The settings page refuses a second section whose name differs only in case or repeated blanks.
+.TP
+.B Typ
+Type: choice
+.br
+Default: empty: OpenAI-compatible
+.br
+Values: \fBAnthropic\fR (also \fBClaude\fR, case-insensitive); anything else: OpenAI-compatible
+.br
+Read by: \fBelager\fR (the server and its commands)
+.br
+Takes effect: immediately: read anew on every use
+.br
+See also: \fB[KI <Name>] Url\fR, \fB[KI <Name>] Modell<N>.Effort\fR, handbook (German): KI-Schnittstelle (MCP)
+.IP
+Which API the server speaks. \fBAnthropic\fR: the Claude API (Messages API). Then \fB[KI <Name>] Url\fR is optional (default \fBhttps://api.anthropic.com\fR), \fB[KI <Name>] ApiKey\fR is needed, and the models read images (\fBKann\fR = \fBtext,bild\fR). ElagER asks with adaptive thinking, no temperature, prompt caching on system text and tool list; the effort comes from \fB[KI <Name>] Modell<N>.Effort\fR.
+.IP
+For \fBclaude\-opus\-5\-5\fR and \fBclaude\-sonnet\-5\-5\fR the server-side refusal fallbacks are on (beta \fBserver\-side\-fallback\-2026\-07\-01\fR): when the model refuses, a fallback model answers and the chat says so. A refusal without fallback is shown in German with its category.
+.IP
+Every question costs tokens, a question with a camera picture more. Reading scanned receipts (\fB[KI] Belege\fR) can use such a server too.
+.IP
+Example:
+.EX
+[KI Claude]
+Typ=Anthropic
+.EE
 .TP
 .B Url
 Type: URL
@@ -1247,7 +1272,7 @@ Takes effect: immediately: read anew on every use
 .br
 See also: \fB[KI <Name>] ApiKey\fR, \fB[KI] Standard\fR
 .IP
-Address of the AI server (OpenAI-compatible, e.g. \fB…/v1\fR). Without it the section is ignored. The AI chat does not pass it to the browser, but the settings page shows it in clear (not a secret, editable behind the proxy too). So put no credentials into the address (\fBuser:pass@\fR, \fB?key=\fR); use \fB[KI <Name>] ApiKey\fR.
+Address of the AI server (OpenAI-compatible, e.g. \fB…/v1\fR). Without it the section is ignored – except with \fB[KI <Name>] Typ\fR\fB=Anthropic\fR, where empty means \fBhttps://api.anthropic.com\fR. The AI chat does not pass it to the browser, but the settings page shows it in clear (not a secret, editable behind the proxy too). So put no credentials into the address (\fBuser:pass@\fR, \fB?key=\fR); use \fB[KI <Name>] ApiKey\fR.
 .IP
 Example:
 .EX
@@ -1270,7 +1295,7 @@ Secret: yes – never pass it on; the GUI only shows whether it is set
 .br
 See also: \fB[KI <Name>] Url\fR
 .IP
-Key sent as bearer token. The GUI never shows it. If scheme, host or port of \fB[KI <Name>] Url\fR change, the settings page saves only when the key is entered again or removed – a stored key never goes to a different server.
+Key sent as bearer token (also with \fB[KI <Name>] Typ\fR\fB=Anthropic\fR: the Claude Platform API key). The GUI never shows it; it is in no log and no error message. If scheme, host or port of \fB[KI <Name>] Url\fR change, the settings page saves only when the key is entered again or removed – a stored key never goes to a different server.
 .IP
 Example:
 .EX
@@ -1375,12 +1400,33 @@ Takes effect: immediately: read anew on every use
 .br
 See also: \fB[KI <Name>] Modell<N>.Kann\fR, \fB[KI] BelegeModell\fR
 .IP
-Roles of the model on this server: \fBchat\fR answers questions, \fBbild\fR questions with a picture (when the chat model cannot read images), \fBocr\fR reads the print off a picture for the chat model, \fBsuche\fR is stored but not used yet. One model per role: the first model with a role keeps it.
+Roles of the model on this server: \fBchat\fR answers questions (in the camera window any model of any server can be chosen in the chat column), \fBbild\fR questions with a picture (when the chat model cannot read images), \fBocr\fR reads the print off a picture for the chat model, \fBsuche\fR is stored but not used yet. One model per role: the first model with a role keeps it.
 .IP
 Example:
 .EX
 [KI Lokal]
 Modell1.Rollen=chat,bild
+.EE
+.TP
+.B Modell<N>.Effort
+Type: choice
+.br
+Default: empty: the model's default (Opus 5.5: \fBmedium\fR)
+.br
+Values: \fBlow\fR, \fBmedium\fR, \fBhigh\fR, \fBxhigh\fR, \fBmax\fR
+.br
+Read by: \fBelager\fR (the server and its commands)
+.br
+Takes effect: immediately: read anew on every use
+.br
+See also: \fB[KI <Name>] Typ\fR
+.IP
+Only with \fB[KI <Name>] Typ\fR\fB=Anthropic\fR: how thoroughly the Claude model thinks (\fBoutput_config.effort\fR). Higher means more thorough, slower and more expensive. An unknown value counts as empty; other servers ignore the key.
+.IP
+Example:
+.EX
+[KI Claude]
+Modell1.Effort=high
 .EE
 .TP
 .B Modell

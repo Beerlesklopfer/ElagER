@@ -10,6 +10,10 @@
 //! Endpoints are sections `[KI <name>]` of ElagER's settings with `Url` (base,
 //! e.g. `http://host:1234/v1`), `ApiKey` and `Modell`; `[KI] Standard` names the
 //! default one, `[KI] Suche` the SearXNG address. Read on every request.
+//! `Typ=Anthropic` makes a section a Claude API server (Anthropic Messages API,
+//! [`claude`]; `Url` optional, default `https://api.anthropic.com`); absent or any
+//! other value = OpenAI-compatible as before. `Modell<N>.Effort` (low, medium,
+//! high, xhigh, max) sets the effort of a Claude model.
 //!
 //! Models of a server: numbered keys in its section, `Modell<N>=<model id>` with
 //! `Modell<N>.Name` (shown name), `Modell<N>.Kann` (capabilities `text,bild,ocr`;
@@ -34,8 +38,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as J};
 
 use crate::api::Shared;
-use crate::db::RowExt;
 use crate::settings::ElagerIni;
+
+pub(crate) mod claude;
 
 /// Rounds of tool calls in one turn before the model must answer.
 const MAX_ROUNDS: usize = 8;
@@ -55,11 +60,34 @@ const TURN_DEADLINE: Duration = Duration::from_secs(600);
 const MAX_TEXT: usize = 4000;
 
 /// The inventory tools the model gets (all read-only MCP tools).
-const STOCK_TOOLS: &[&str] = &["search", "get_part", "box_contents", "list_boxes", "list_packages", "list_parts", "knowledge_page", "list_datasheets", "read_datasheet"];
+const STOCK_TOOLS: &[&str] = &["search", "get_part", "box_contents", "list_boxes", "list_packages", "list_parts", "list_types", "knowledge_page", "list_datasheets", "read_datasheet"];
+
+/// Kind of API a server speaks (`Typ` of its section).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ApiKind {
+    /// OpenAI-compatible `/chat/completions` (LM Studio, Ollama, vLLM, …)
+    #[default]
+    Openai,
+    /// Claude API (Anthropic Messages API)
+    Anthropic,
+}
+
+impl ApiKind {
+    /// `Anthropic` (or `Claude`), any case; everything else is OpenAI-compatible.
+    pub fn parse(v: Option<&str>) -> ApiKind {
+        match v.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("anthropic" | "claude") => ApiKind::Anthropic,
+            _ => ApiKind::Openai,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Endpoint {
     pub name: String,
+    /// API of the server (`Typ`)
+    pub typ: ApiKind,
     /// not shown: may name internal hosts or carry a key in its query
     #[serde(skip)]
     pub url: String,
@@ -143,6 +171,14 @@ pub struct ModelCfg {
     /// set by hand; `None` = automatic
     pub caps: Option<Caps>,
     pub roles: Vec<Role>,
+    /// effort of a Claude model (`Modell<N>.Effort`: low … max); `None` = the model's default
+    pub effort: Option<String>,
+}
+
+/// `Modell<N>.Effort` if it is a known level (lower case), else `None`.
+fn parse_effort(v: Option<String>) -> Option<String> {
+    let v = v?.trim().to_ascii_lowercase();
+    claude::EFFORTS.contains(&v.as_str()).then_some(v)
 }
 
 /// The models of section `sec`: numbered keys in number order, the old `Modell`
@@ -177,13 +213,14 @@ pub fn parse_models(ini: &ElagerIni, sec: &str) -> Vec<ModelCfg> {
             name: ini.get(sec, &format!("Modell{n}.Name")).unwrap_or_default(),
             caps: Caps::parse(ini.get(sec, &format!("Modell{n}.Kann")).as_deref()),
             roles,
+            effort: parse_effort(ini.get(sec, &format!("Modell{n}.Effort"))),
         });
     }
     if let Some(legacy) = ini.get(sec, "Modell") {
         if !out.iter().any(|m| m.roles.contains(&Role::Chat)) {
             match out.iter_mut().find(|m| m.id.eq_ignore_ascii_case(&legacy)) {
                 Some(m) => m.roles.insert(0, Role::Chat),
-                None => out.insert(0, ModelCfg { num: None, id: legacy, name: String::new(), caps: None, roles: vec![Role::Chat] }),
+                None => out.insert(0, ModelCfg { num: None, id: legacy, name: String::new(), caps: None, roles: vec![Role::Chat], effort: None }),
             }
         }
     }
@@ -280,6 +317,10 @@ impl Endpoint {
         if let Some(c) = self.models.iter().find(|m| m.id.eq_ignore_ascii_case(model)).and_then(|m| m.caps) {
             return Some(c.bild);
         }
+        if self.typ == ApiKind::Anthropic {
+            // Claude models read images
+            return Some(true);
+        }
         known_vision(&self.url, model)
     }
 
@@ -294,6 +335,10 @@ impl Endpoint {
     /// Asks the server once per session which of its models read images (short
     /// timeout, errors ignored), unless everything needed is known already.
     pub(crate) async fn probe_once(&self) {
+        // the Claude API has no LM Studio/Ollama lists to ask (and the key stays out of them)
+        if self.typ == ApiKind::Anthropic {
+            return;
+        }
         let mut wanted: Vec<String> = self.models.iter().filter(|m| m.caps.is_none()).map(|m| m.id.clone()).collect();
         if !self.model.is_empty() && !self.models.iter().any(|m| m.id.eq_ignore_ascii_case(&self.model)) {
             wanted.push(self.model.clone());
@@ -490,14 +535,28 @@ pub fn endpoints(ini: &ElagerIni) -> Vec<Endpoint> {
         .into_iter()
         .filter_map(|sec| {
             let name = crate::settings::ki_endpoint_name(&sec)?.to_string();
-            let url = ini.get(&sec, "Url")?.trim_end_matches('/').to_string();
+            let typ = ApiKind::parse(ini.get(&sec, "Typ").as_deref());
+            let url = match ini.get(&sec, "Url").map(|u| u.trim().to_string()).filter(|u| !u.is_empty()) {
+                Some(u) => u,
+                None if typ == ApiKind::Anthropic => claude::DEFAULT_URL.to_string(),
+                None => return None,
+            };
+            let mut url = url.trim_end_matches('/').to_string();
+            if typ == ApiKind::Anthropic {
+                // the SDK adds /v1 itself
+                if let Some(i) = url.len().checked_sub(3).filter(|&i| url.is_char_boundary(i) && url[i..].eq_ignore_ascii_case("/v1")) {
+                    url.truncate(i);
+                }
+            }
             let models = parse_models(ini, &sec);
             let model = role_model(&models, Role::Chat);
             let model_vision = match models.iter().find(|m| m.id.eq_ignore_ascii_case(&model)).and_then(|m| m.caps) {
                 Some(c) => Some(c.bild),
+                None if typ == ApiKind::Anthropic => Some(true),
                 None => known_vision(&url, &model),
             };
             Some(Endpoint {
+                typ,
                 default: default.as_deref().is_some_and(|d| d.eq_ignore_ascii_case(&name)),
                 model,
                 key: ini.get(&sec, "ApiKey"),
@@ -550,6 +609,9 @@ pub struct ModelsReq {
     pub key: Option<String>,
     #[serde(default)]
     pub ca: Option<String>,
+    /// `Typ` chosen in the form (`anthropic`; empty = the stored one, else OpenAI-compatible)
+    #[serde(default)]
+    pub typ: Option<String>,
 }
 
 /// An error text with the key replaced by `***` (a server may echo it back).
@@ -585,7 +647,15 @@ pub async fn test_endpoint(ini: &ElagerIni, name: &str) -> TestResult {
     let Some(ep) = eps.iter().find(|e| e.name.eq_ignore_ascii_case(name)) else {
         return TestResult { ok: false, message: format!("KI-Server „{name}“ ist nicht eingerichtet (erst speichern)"), models: vec![], vision: BTreeMap::new(), ocr: BTreeMap::new() };
     };
-    let models = match fetch_models(&ep.url, ep.key.as_deref(), ep.ca.as_deref()).await {
+    let fetched = if ep.typ == ApiKind::Anthropic {
+        match ep.key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+            Some(k) => claude::list_models(&ep.url, k, ep.ca.clone(), TEST_TIMEOUT).await,
+            None => Err(anyhow!("kein API-Schlüssel eingetragen")),
+        }
+    } else {
+        fetch_models(&ep.url, ep.key.as_deref(), ep.ca.as_deref()).await
+    };
+    let models = match fetched {
         Ok(m) => m,
         Err(e) => return TestResult { ok: false, message: masked(format!("Keine Verbindung zu „{}“: {e:#}", ep.name), ep.key.as_deref()), models: vec![], vision: BTreeMap::new(), ocr: BTreeMap::new() },
     };
@@ -597,7 +667,12 @@ pub async fn test_endpoint(ini: &ElagerIni, name: &str) -> TestResult {
     } else {
         format!("Verbunden, {} Modelle, aber Modell „{}“ ist nicht dabei", models.len(), ep.model)
     };
-    let Probed { mut vision, ocr } = probe_caps(&ep.url, ep.key.as_deref(), ep.ca.as_deref(), &models).await;
+    let Probed { mut vision, ocr } = if ep.typ == ApiKind::Anthropic {
+        // Claude models read images
+        Probed { vision: models.iter().map(|m| (m.clone(), true)).collect(), ocr: BTreeMap::new() }
+    } else {
+        probe_caps(&ep.url, ep.key.as_deref(), ep.ca.as_deref(), &models).await
+    };
     // the session's knowledge (an image test, a refusal) fills the gaps
     for m in &models {
         if let (false, Some(v)) = (vision.contains_key(m), known_vision(&ep.url, m)) {
@@ -629,7 +704,13 @@ async fn list_models_inner(ini: &ElagerIni, req: &ModelsReq, used_key: &mut Opti
     let nonempty = |o: &Option<String>| o.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     let eps = endpoints(ini);
     let stored = nonempty(&req.name).and_then(|n| eps.into_iter().find(|e| e.name.eq_ignore_ascii_case(&n)));
-    let (url, key, ca) = match nonempty(&req.url) {
+    let typ = match nonempty(&req.typ) {
+        Some(t) => ApiKind::parse(Some(&t)),
+        None => stored.as_ref().map(|e| e.typ).unwrap_or_default(),
+    };
+    // the Claude API's default address when the form names none
+    let req_url = nonempty(&req.url).or_else(|| (typ == ApiKind::Anthropic && stored.is_none()).then(|| claude::DEFAULT_URL.to_string()));
+    let (url, key, ca) = match req_url {
         Some(url) => {
             if !(url.starts_with("http://") || url.starts_with("https://")) {
                 bail!("Adresse muss mit http:// oder https:// beginnen");
@@ -646,6 +727,16 @@ async fn list_models_inner(ini: &ElagerIni, req: &ModelsReq, used_key: &mut Opti
         }
     };
     used_key.clone_from(&key);
+    if typ == ApiKind::Anthropic {
+        let mut url = url.trim_end_matches('/').to_string();
+        if url.to_ascii_lowercase().ends_with("/v1") {
+            url.truncate(url.len() - 3);
+        }
+        let key = key.as_deref().map(str::trim).filter(|k| !k.is_empty()).ok_or_else(|| anyhow!("Modelle nicht abrufbar: kein API-Schlüssel eingetragen – Modell-IDs bitte von Hand eintragen"))?;
+        let models = claude::list_models(&url, key, ca, TEST_TIMEOUT).await.map_err(|e| anyhow!("Modelle nicht abrufbar: {e:#}"))?;
+        let vision = models.iter().map(|m| (m.clone(), true)).collect();
+        return Ok((models, Probed { vision, ocr: BTreeMap::new() }));
+    }
     let models = fetch_models(&url, key.as_deref(), ca.as_deref()).await.map_err(|e| anyhow!("Modelle nicht abrufbar: {e:#}"))?;
     let mut caps = probe_caps(&url, key.as_deref(), ca.as_deref(), &models).await;
     for m in &models {
@@ -682,6 +773,16 @@ pub async fn vision_test(ini: &ElagerIni, name: &str, model: Option<&str>) -> Te
     let model = model.map(str::trim).filter(|m| !m.is_empty()).unwrap_or(&ep.model).to_string();
     if model.is_empty() {
         return TestResult { ok: false, message: "Kein Modell eingestellt".into(), models: vec![], vision: BTreeMap::new(), ocr: BTreeMap::new() };
+    }
+    if ep.typ == ApiKind::Anthropic {
+        let mut vision = BTreeMap::new();
+        return match claude::ask_once(ep, &model, "Antworte nur mit OK.", &[tiny_png()], Duration::from_secs(120)).await {
+            Ok(_) => {
+                vision.insert(model.clone(), true);
+                TestResult { ok: true, message: format!("Modell „{model}“ kann Bilder lesen"), models: vec![], vision, ocr: BTreeMap::new() }
+            }
+            Err(e) => TestResult { ok: false, message: masked(format!("Bildeingabe nicht prüfbar: {e:#}"), ep.key.as_deref()), models: vec![], vision, ocr: BTreeMap::new() },
+        };
     }
     let headers: Vec<(&str, String)> = ep.key.iter().map(|k| ("authorization", format!("Bearer {k}"))).collect();
     let body = json!({"model": model, "temperature": 0, "max_tokens": 8, "messages": [{"role": "user", "content": [
@@ -779,24 +880,13 @@ impl ChatCode {
     }
 }
 
-/// A place the model proposes to put the part away; the user confirms it.
-#[derive(Debug, Clone, Serialize)]
-pub struct Putaway {
-    pub variant_id: i64,
-    pub part_id: i64,
-    pub part: String,
-    pub box_id: i64,
-    pub r#box: String,
-    pub compartment: Option<String>,
-    pub quantity: Option<f64>,
-}
-
 #[derive(Debug, Serialize)]
 pub struct ChatReply {
     pub reply: String,
     /// The model asks the user something (answer in the next message).
     pub question: bool,
-    pub putaway: Vec<Putaway>,
+    /// store-in cards the model proposed (`propose_store_in`); the user edits and runs them
+    pub cards: Vec<crate::domain::storein::CardView>,
     /// Tools used, for the user to follow: name and a short argument text.
     pub steps: Vec<J>,
     pub endpoint: String,
@@ -813,15 +903,29 @@ const SYSTEM: &str = "Du bist der Bauteil-Assistent von ElagER, der Werkstatt- u
 SMD-Codes und Aufdrucke mit web_search nachschlagen (z. B. „SMD code A7 SOT-23“ oder die Teilenummer mit „datasheet“). \
 2. Im Bestand suchen (search, get_part, list_parts) und sagen, ob und wo es liegt (Kiste, Fach, Menge). \
 ElagERs eigene Codes: EL-V<Nr> Kanban-Karte einer Variante, EL-K<Nr> Kistenetikett, EL-P<Nr> Projektetikett (Seite #/projects/<Nr>), EL-R<Nr> Etikett eines Beutels im Reservelager (Lagerplatz <Nr>, Nachfüllen per Umbuchung auf den Stammplatz) – search findet sie. \
-3. Beim Einlagern einen Platz vorschlagen: passende vorhandene Variante und Kiste/Fach (box_contents, list_boxes), dann propose_putaway aufrufen. Du buchst nie selbst. \
-Wenn du dir nicht sicher bist (Aufdruck unlesbar, mehrere Kandidaten, Menge unbekannt), frag mit ask_user nach, statt zu raten — z. B. „Bitte schräg beleuchten“ oder „Wie viele Stück?“. \
+3. Einlagern: Ziel ist, das Bauteil in möglichst wenigen Schritten einzulagern. Suche zuerst mit search im Bestand (auch Varianten, Artikel- und Herstellernummern); \
+nimm ein passendes vorhandenes Bauteil bzw. eine vorhandene Variante, nur sonst ein neues (Typ aus list_types, Gehäuse aus list_packages). \
+Platz: passende Kiste (list_boxes, box_contents), freie Fächer mit free_compartments. Dann sofort propose_store_in aufrufen – mit sinnvollen Vorgaben, der Benutzer kann jedes Feld \
+in der Karte ändern und lagert per Knopf ein. Du schreibst und buchst nie selbst. \
+Nutze alles, was der Benutzer schon gesagt hat (Pinzahl, Menge, Platz, Hersteller) und frage nie etwas erneut, das beantwortet ist. \
+Frage höchstens EINE kurze Frage mit ask_user und nur, wenn ein Pflichtfeld (Bauteil, Menge) wirklich unbekannt ist; sonst schlage die Karte vor. \
+Unklare Details (z. B. Rastermaß 0,5 oder 1,0 mm) schreibst du mit „unsicher“ in Variantenname oder Info, statt deshalb nachzufragen. \
+Ein Ergebnis „Eingelagert: …“ im Gespräch heißt: der Benutzer hat die Karte ausgeführt. \
+Wenn du ein Bauteil nur bestimmen sollst und dir nicht sicher bist (Aufdruck unlesbar, mehrere Kandidaten), frag mit ask_user nach, statt zu raten — z. B. „Bitte schräg beleuchten“. \
 Antworte kurz und auf Deutsch. Nenne Unsicherheit offen. Erfinde keine Lagerplätze oder Bestände: nur, was die Werkzeuge liefern.";
 
 fn own_tools() -> Vec<J> {
     vec![
         json!({"type": "function", "function": {"name": "web_search", "description": "Web search (SearXNG): datasheets, SMD marking codes, manufacturer logos. Returns title, url and snippet of the best hits.", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}}),
         json!({"type": "function", "function": {"name": "ask_user", "description": "Ask the user a question and end your turn (e.g. better light, another angle, quantity, which candidate). The answer comes as the next message.", "parameters": {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]}}}),
-        json!({"type": "function", "function": {"name": "propose_putaway", "description": "Propose to put the part away: a variant of an existing part into a box and compartment. The user sees a button and confirms; nothing is booked by this call.", "parameters": {"type": "object", "properties": {"variant_id": {"type": "integer"}, "box_id": {"type": "integer"}, "compartment": {"type": "string", "description": "compartment number like \"07\" or \"15v\""}, "quantity": {"type": "number"}}, "required": ["variant_id", "box_id"]}}}),
+        json!({"type": "function", "function": {"name": "free_compartments", "description": "Free compartments of a box (grid of the box without blocked, joined and occupied ones; split ones as 15v/15h). Empty list: the box has no grid, any compartment text is fine.", "parameters": {"type": "object", "properties": {"box_id": {"type": "integer"}}, "required": ["box_id"]}}}),
+        json!({"type": "function", "function": {"name": "propose_store_in", "description": "Propose to store a part (store-in card). The user sees the card in the chat, may edit every field and runs it with a button; nothing is written by this call. Part: part_id of an existing part, or part_name + type_id (+ part_info) for a new one. Variant: variant_id of an existing variant, or variant_name, package_id, manufacturer_id or manufacturer_name, article_no for a new one. Place: box_id and compartment (empty = the first free one). quantity in pieces. Search the inventory before proposing anything new. Returns the card as shown (names, free compartments, warnings such as an occupied compartment).", "parameters": {"type": "object", "properties": {
+            "part_id": {"type": "integer"}, "part_name": {"type": "string"}, "type_id": {"type": "integer"}, "part_info": {"type": "string"},
+            "variant_id": {"type": "integer"}, "variant_name": {"type": "string", "description": "e.g. \"24-polig RM 2,54 (Rastermaß unsicher)\""}, "package_id": {"type": "integer"},
+            "manufacturer_id": {"type": "integer"}, "manufacturer_name": {"type": "string"}, "article_no": {"type": "string"},
+            "box_id": {"type": "integer"}, "compartment": {"type": "string", "description": "compartment number like \"07\" or \"15v\""},
+            "quantity": {"type": "number", "description": "pieces"}, "datasheet_url": {"type": "string"}, "reason": {"type": "string", "description": "short reason for the user"}
+        }, "required": ["quantity"]}}}),
     ]
 }
 
@@ -1006,31 +1110,6 @@ async fn web_search(ini: &ElagerIni, q: &str) -> Result<J> {
     let hits = crate::websearch::search(&base, q, 6, false).await?;
     let hits: Vec<J> = hits.into_iter().map(|h| json!({"title": h.title, "url": h.url, "snippet": h.content})).collect();
     Ok(json!({"results": hits}))
-}
-
-/// Checks a proposal against the database and names its part and box.
-async fn putaway(st: &Shared, a: &J) -> Result<Putaway> {
-    let vid = a.get("variant_id").and_then(J::as_i64).ok_or_else(|| anyhow!("variant_id fehlt"))?;
-    let bid = a.get("box_id").and_then(J::as_i64).ok_or_else(|| anyhow!("box_id fehlt"))?;
-    let v = st.db.query("SELECT v.Bauteil_ID AS bauteil_id, b.Bezeichnung AS bauteil FROM bauteilvariante v JOIN bauteil b ON b.ID = v.Bauteil_ID WHERE v.ID = ?", &[crate::db::Value::Int(vid)]).await?;
-    let v = v.first().ok_or_else(|| anyhow!("Variante #{vid} gibt es nicht"))?;
-    let k = st.db.query("SELECT Bezeichnung AS name FROM kiste WHERE ID = ?", &[crate::db::Value::Int(bid)]).await?;
-    let k = k.first().ok_or_else(|| anyhow!("Kiste #{bid} gibt es nicht"))?;
-    let compartment = a.get("compartment").and_then(|c| match c {
-        J::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
-        J::Number(n) => Some(n.to_string()),
-        _ => None,
-    });
-    let quantity = a.get("quantity").and_then(J::as_f64).filter(|q| q.is_finite() && *q >= 0.0);
-    Ok(Putaway {
-        variant_id: vid,
-        part_id: v.int("bauteil_id").unwrap_or(0),
-        part: v.text("bauteil").unwrap_or_default(),
-        box_id: bid,
-        r#box: k.text("name").unwrap_or_default(),
-        compartment,
-        quantity,
-    })
 }
 
 pub async fn chat(st: &Shared, req: ChatReq) -> Result<ChatReply> {
@@ -1250,6 +1329,11 @@ const OCR_PROMPT: &str = "Lies den Aufdruck (Bauteil, Etikett, Gehäuse) im Bild
 /// The print on the first picture, read by the endpoint's OCR model (one request:
 /// the camera window sends one picture; more would multiply the waiting).
 async fn ocr_read(ep: &Endpoint, images: &[String]) -> Result<String> {
+    if ep.typ == ApiKind::Anthropic {
+        let a = claude::ask_once(ep, &ep.ocr_model, OCR_PROMPT, &images[..images.len().min(1)], Duration::from_secs(120)).await?;
+        let t = a.text.trim().to_string();
+        return Ok(if t.chars().count() > MAX_OCR { format!("{}…", t.chars().take(MAX_OCR).collect::<String>()) } else { t });
+    }
     let headers: Vec<(&str, String)> = ep.key.iter().map(|k| ("authorization", format!("Bearer {k}"))).collect();
     let opts = crate::httpc::Opts { timeout: Duration::from_secs(120), ca: ep.ca.as_deref() };
     let mut texts = Vec::new();
@@ -1321,8 +1405,38 @@ fn plain(e: TurnError) -> anyhow::Error {
     }
 }
 
+/// Runs one tool call of the model (read-only tools, web search, a put-away proposal).
+async fn run_tool(st: &Shared, ini: &ElagerIni, name: &str, args: &J, cards: &mut Vec<crate::domain::storein::CardView>) -> Result<J> {
+    match name {
+        "web_search" => web_search(ini, args.get("query").and_then(J::as_str).unwrap_or("")).await,
+        "free_compartments" => {
+            let b = args.get("box_id").and_then(J::as_i64).ok_or_else(|| anyhow!("box_id fehlt"))?;
+            Ok(json!({"box_id": b, "free": crate::domain::storein::free_compartments(&st.db, b).await?}))
+        }
+        "propose_store_in" => {
+            let card: crate::domain::storein::Card = serde_json::from_value(args.clone()).map_err(|e| anyhow!("Karte nicht lesbar: {e}"))?;
+            let view = crate::domain::storein::check(&st.db, &card).await?;
+            let v = json!({"ok": true, "shown_to_user": &view, "next": "Der Benutzer prüft die Karte und lagert per Knopf ein; nicht noch einmal fragen."});
+            cards.push(view);
+            Ok(v)
+        }
+        // a datasheet in pieces that fit the cut tool result (a cut JSON loses the hint for the next pages)
+        "read_datasheet" => {
+            let mut a = if args.is_object() { args.clone() } else { json!({}) };
+            let max = a.get("max_chars").and_then(J::as_u64).unwrap_or(u64::MAX).min(DATASHEET_CHARS as u64);
+            a["max_chars"] = json!(max);
+            crate::mcp::call_readonly(st, "read_datasheet", &a).await
+        }
+        n if STOCK_TOOLS.contains(&n) => crate::mcp::call_readonly(st, n, args).await,
+        n => Err(anyhow!("Unbekanntes Werkzeug: {n}")),
+    }
+}
+
 /// One turn with `model` of the endpoint: tool rounds until the model answers.
 async fn model_turn(st: &Shared, ini: &ElagerIni, ep: &Endpoint, model: &str, mut messages: Vec<J>) -> std::result::Result<ChatReply, TurnError> {
+    if ep.typ == ApiKind::Anthropic {
+        return claude::model_turn(st, ini, ep, model, messages).await;
+    }
     let mut tools = crate::mcp::chat_tools(STOCK_TOOLS);
     tools.extend(own_tools());
     let headers: Vec<(&str, String)> = ep.key.iter().map(|k| ("authorization", format!("Bearer {k}"))).collect();
@@ -1388,7 +1502,7 @@ async fn model_turn(st: &Shared, ini: &ElagerIni, ep: &Endpoint, model: &str, mu
             let reply = msg.get("content").and_then(J::as_str).unwrap_or("").trim().to_string();
             // small models often ask back in plain text instead of calling ask_user
             let question = reply.ends_with('?');
-            return Ok(ChatReply { reply, question, putaway: proposals, steps, endpoint: ep.name.clone(), model: model.to_string(), image_dropped: false, notice });
+            return Ok(ChatReply { reply, question, cards: proposals, steps, endpoint: ep.name.clone(), model: model.to_string(), image_dropped: false, notice });
         }
         messages.push(json!({"role": "assistant", "content": msg.get("content").cloned().unwrap_or(J::Null), "tool_calls": calls}));
         for c in &calls {
@@ -1409,25 +1523,9 @@ async fn model_turn(st: &Shared, ini: &ElagerIni, ep: &Endpoint, model: &str, mu
                     Some(t) => t.to_string(),
                     None => q,
                 };
-                return Ok(ChatReply { reply, question: true, putaway: proposals, steps, endpoint: ep.name.clone(), model: model.to_string(), image_dropped: false, notice });
+                return Ok(ChatReply { reply, question: true, cards: proposals, steps, endpoint: ep.name.clone(), model: model.to_string(), image_dropped: false, notice });
             }
-            let result = match name.as_str() {
-                "web_search" => web_search(ini, args.get("query").and_then(J::as_str).unwrap_or("")).await,
-                "propose_putaway" => putaway(st, &args).await.map(|p| {
-                    let v = json!({"ok": true, "shown_to_user": &p});
-                    proposals.push(p);
-                    v
-                }),
-                // a datasheet in pieces that fit the cut tool result (a cut JSON loses the hint for the next pages)
-                "read_datasheet" => {
-                    let mut a = if args.is_object() { args.clone() } else { json!({}) };
-                    let max = a.get("max_chars").and_then(J::as_u64).unwrap_or(u64::MAX).min(DATASHEET_CHARS as u64);
-                    a["max_chars"] = json!(max);
-                    crate::mcp::call_readonly(st, "read_datasheet", &a).await
-                }
-                n if STOCK_TOOLS.contains(&n) => crate::mcp::call_readonly(st, n, &args).await,
-                n => Err(anyhow!("Unbekanntes Werkzeug: {n}")),
-            };
+            let result = run_tool(st, ini, &name, &args, &mut proposals).await;
             let text = match result {
                 Ok(v) => cut(v.to_string()),
                 Err(e) => format!("Fehler: {e:#}"),
@@ -1442,7 +1540,7 @@ async fn model_turn(st: &Shared, ini: &ElagerIni, ep: &Endpoint, model: &str, mu
 mod tests {
     use super::*;
 
-    fn ini(text: &str) -> ElagerIni {
+    pub(crate) fn ini(text: &str) -> ElagerIni {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("ElageR.ini");
         std::fs::write(&p, text).unwrap();
@@ -1568,7 +1666,7 @@ mod tests {
         // old style: only Modell= → one chat model
         let e = endpoints(&ini("[KI Alt]\nUrl=http://a/v1\nModell=qwen/qwen4-35b-a3b\n"));
         assert_eq!(e[0].model, "qwen/qwen4-35b-a3b");
-        assert_eq!(e[0].models, vec![ModelCfg { num: None, id: "qwen/qwen4-35b-a3b".into(), name: String::new(), caps: None, roles: vec![Role::Chat] }]);
+        assert_eq!(e[0].models, vec![ModelCfg { num: None, id: "qwen/qwen4-35b-a3b".into(), name: String::new(), caps: None, roles: vec![Role::Chat], effort: None }]);
         assert!(e[0].image_model.is_empty() && e[0].ocr_model.is_empty());
         // new style: numbered models with name, capabilities and roles; one model per role
         let text = "[KI Neu]\nUrl=http://b/v1\nModell=alt\nModell2=vl\nModell2.Rollen=bild, ocr\nModell1=qwen\nModell1.Name=Qwen\nModell1.Kann=text\nModell1.Rollen=chat;suche\nModell3=ocr-x\nModell3.Kann=auto\nModell3.Rollen=ocr,chat\nModell4=vl\n";
@@ -1754,7 +1852,7 @@ mod tests {
     use std::sync::Arc;
 
     /// A server state with the given ElageR.ini (the tempdir must stay alive).
-    async fn chat_state(dir: &std::path::Path, ini_text: &str) -> Shared {
+    pub(crate) async fn chat_state(dir: &std::path::Path, ini_text: &str) -> Shared {
         let f = dir.join("ElageR.ini");
         std::fs::write(&f, ini_text).unwrap();
         Arc::new(crate::api::AppState {

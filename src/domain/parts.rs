@@ -393,7 +393,7 @@ pub async fn part_detail(db: &Db, id: i64) -> Result<PartDetail> {
 // Anlegen / Ändern
 // ---------------------------------------------------------------------------
 
-async fn ensure_unique(tx: &mut crate::db::Tx, table: &str, bez: &str, except: Option<i64>) -> Result<()> {
+pub(crate) async fn ensure_unique(tx: &mut crate::db::Tx, table: &str, bez: &str, except: Option<i64>) -> Result<()> {
     let r = tx
         .scalar(
             &format!("SELECT ID FROM {table} WHERE LOWER(Bezeichnung) = LOWER(?) AND ID <> ?"),
@@ -439,7 +439,7 @@ pub fn whole(v: &Value) -> Option<i64> {
 }
 
 /// The category exists (`bauteil.tree_typ_ID` is NOT NULL and must name a `tree_typ` row).
-async fn check_type(tx: &mut crate::db::Tx, typ: i64) -> Result<()> {
+pub(crate) async fn check_type(tx: &mut crate::db::Tx, typ: i64) -> Result<()> {
     // share-locked: the category cannot be deleted before this part is saved
     if crud::lock_ref(tx, "tree_typ", typ).await?.is_none() {
         return Err(invalid(format!("Typ #{typ} gibt es nicht – einen Typ aus dem Typ-Baum wählen")));
