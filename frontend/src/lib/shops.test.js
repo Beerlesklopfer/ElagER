@@ -17,6 +17,8 @@ test('offer preview: price per pack and break in packs (as the server)', () => {
   assert.equal(offerPreview(ct, 1000, 100).epmenge, 10);
   assert.equal(offerPreview(ct, 10, 1).epmenge, 10);
   assert.equal(offerPreview(ct, 7, 1), null);
+  // a break below one pack: priced at the pieces really bought
+  assert.deepEqual(offerPreview(ct, 10, 100), { epreis: 1.65, vpemenge: 100, epmenge: 1, unit: 0.0165 });
 });
 
 test('defaults follow the proposal, else the first break', () => {

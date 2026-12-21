@@ -197,8 +197,8 @@ fn round_price(x: f64) -> f64 {
 }
 
 /// The offer columns for break `break_qty` (one of `v`'s breaks) in packs of
-/// `pack` pieces: `EPreis` = price per piece × pack, `EPMenge` = the break in
-/// packs (rounded up, at least 1). In EleLa a break is a row of its own.
+/// `pack` pieces: `EPMenge` = the break in packs (rounded up, at least 1),
+/// `EPreis` = price per piece at `EPMenge` × `pack` pieces × pack. In EleLa a break is a row of its own.
 pub fn offer_values(v: &Variation, break_qty: i64, pack: i64) -> anyhow::Result<OfferValues> {
     if pack < 1 {
         return Err(crate::domain::invalid("Packungsgröße muss mindestens 1 sein"));
@@ -214,7 +214,10 @@ pub fn offer_values(v: &Variation, break_qty: i64, pack: i64) -> anyhow::Result<
         return Err(crate::domain::invalid(format!("Kein gültiger Preis für {} ab {break_qty} Stück", v.order_no)));
     }
     let epmenge = ((break_qty as f64) / (pack as f64)).ceil().max(1.0) as i64;
-    Ok(OfferValues { order_no: v.order_no.clone(), epreis: round_price(b.unit_price * pack as f64), vpemenge: pack as f64, epmenge, unit_price: b.unit_price, break_qty })
+    // priced like the refresh: at the pieces really bought (a break of 250 in
+    // packs of 100 buys 300, possibly at a lower price)
+    let unit = unit_price_at(v, epmenge * pack).unwrap_or(b.unit_price);
+    Ok(OfferValues { order_no: v.order_no.clone(), epreis: round_price(unit * pack as f64), vpemenge: pack as f64, epmenge, unit_price: unit, break_qty })
 }
 
 /// The offer columns of every break that makes sense in packs of `pack`: a

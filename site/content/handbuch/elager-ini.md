@@ -1316,7 +1316,7 @@ Tageslimit=800
 - **Schreibt ElagER:** Die Einstellungsseite schreibt beim Speichern `Abgleich=0`, wenn der Schlüssel fehlt.
 - **Siehe auch:** [`[DigiKey] AbgleichStunde`](#digikey-abgleichstunde), [`[DigiKey] AbgleichMax`](#digikey-abgleichmax)
 
-Nächtlicher Abgleich der DigiKey-Angebote (Lieferantenangebote mit der Adresse „DigiKey“): Preis und Datum der letzten Webabfrage (`WDatum`) neu, eine Abfrage je Bestellnummer. Läuft nur im Server mit der Oberfläche und nicht mit `--readonly`.
+Nächtlicher Abgleich der DigiKey-Angebote (Lieferantenangebote mit der Adresse „DigiKey“): Preis und Datum der letzten Webabfrage (`WDatum`) neu, eine Abfrage je Bestellnummer. Läuft im Server, nicht mit `--readonly`.
 
 ```ini
 [DigiKey]
@@ -1348,7 +1348,7 @@ AbgleichStunde=2
 - **Wirksam:** sofort: bei jeder Verwendung neu gelesen
 - **Schreibt ElagER:** Die Einstellungsseite schreibt beim Speichern `AbgleichMax=200`, wenn der Schlüssel fehlt.
 
-Höchstens so viele Abfragen macht ein Abgleich aller DigiKey-Angebote (nachts oder mit „Alle DigiKey-Angebote abgleichen“); der Rest folgt beim nächsten Mal. Er hört auch auf, wenn [`[DigiKey] Tageslimit`](#digikey-tageslimit) oder das Tageslimit von DigiKey erreicht ist.
+Höchstens so viele Bestellnummern fragt ein Abgleich aller DigiKey-Angebote ab (nachts oder mit „Alle DigiKey-Angebote abgleichen“; meist ein Aufruf je Nummer, ein erneuertes Token oder eine Wiederholung nach 429 kommen hinzu). Die am längsten nicht geprüften Angebote kommen zuerst, der Rest folgt beim nächsten Mal. Er hört auch auf, wenn [`[DigiKey] Tageslimit`](#digikey-tageslimit) oder das Tageslimit von DigiKey erreicht ist.
 
 ```ini
 [DigiKey]

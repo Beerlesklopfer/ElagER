@@ -1690,7 +1690,7 @@ reader = "elager"
 reload = "live"
 see_also = ["DigiKey:AbgleichStunde", "DigiKey:AbgleichMax"]
 example = "Abgleich=1"
-text_de = "Nächtlicher Abgleich der DigiKey-Angebote (Lieferantenangebote mit der Adresse „DigiKey“): Preis und Datum der letzten Webabfrage (`WDatum`) neu, eine Abfrage je Bestellnummer. Läuft nur im Server mit der Oberfläche und nicht mit `--readonly`."
+text_de = "Nächtlicher Abgleich der DigiKey-Angebote (Lieferantenangebote mit der Adresse „DigiKey“): Preis und Datum der letzten Webabfrage (`WDatum`) neu, eine Abfrage je Bestellnummer. Läuft im Server, nicht mit `--readonly`."
 text_en = "Nightly refresh of the DigiKey offers (supplier offers with the address \"DigiKey\"): new price and date of the last web query (`WDatum`), one call per order number. Runs only in the server with the GUI and not with `--readonly`."
 
 [[key]]
@@ -1716,7 +1716,7 @@ values_en = "number of calls, `0` to `100000`"
 reader = "elager"
 reload = "live"
 example = "AbgleichMax=300"
-text_de = "Höchstens so viele Abfragen macht ein Abgleich aller DigiKey-Angebote (nachts oder mit „Alle DigiKey-Angebote abgleichen“); der Rest folgt beim nächsten Mal. Er hört auch auf, wenn [[DigiKey:Tageslimit]] oder das Tageslimit von DigiKey erreicht ist."
+text_de = "Höchstens so viele Bestellnummern fragt ein Abgleich aller DigiKey-Angebote ab (nachts oder mit „Alle DigiKey-Angebote abgleichen“; meist ein Aufruf je Nummer, ein erneuertes Token oder eine Wiederholung nach 429 kommen hinzu). Die am längsten nicht geprüften Angebote kommen zuerst, der Rest folgt beim nächsten Mal. Er hört auch auf, wenn [[DigiKey:Tageslimit]] oder das Tageslimit von DigiKey erreicht ist."
 text_en = "At most this many calls are made by a refresh of all DigiKey offers (nightly or with \"Alle DigiKey-Angebote abgleichen\"); the rest follows next time. It also stops when [[DigiKey:Tageslimit]] or DigiKey's daily limit is reached."
 
 [[key]]

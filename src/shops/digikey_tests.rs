@@ -306,6 +306,10 @@ fn offer_values_per_pack() {
     assert_eq!(all.iter().map(|o| (o.break_qty, o.epmenge)).collect::<Vec<_>>(), [(100, 1), (1000, 10)]);
     let all = all_offer_values(ct, 1).unwrap();
     assert_eq!(all.len(), 4);
+    // a break below one pack is priced at the pieces really bought: break 10
+    // in packs of 100 buys 100 pieces at the price of the 100 break (as the refresh does)
+    let o = offer_values(ct, 10, 100).unwrap();
+    assert_eq!((o.epreis, o.epmenge, o.unit_price), (1.65, 1, 0.0165));
     assert_eq!(unit_price_at(ct, 99), Some(0.048));
     assert_eq!(unit_price_at(ct, 0), None);
 }
@@ -483,16 +487,22 @@ async fn offers_are_created_updated_and_refreshed() {
     assert!(apply::create_offer(&db, &a, &c, &req).await.is_err());
 
     // refresh: prices changed at DigiKey (here: an older price stored), one call per order number
-    db.execute_raw(&format!("UPDATE bauteiladr SET EPreis = 2.0, WDatum = NULL WHERE ID = {}", r.offers[0].id)).await.unwrap();
+    db.execute_raw(&format!("UPDATE bauteiladr SET EPreis = 2.0, EPreisM = 20.0, MengeEP = 10, WDatum = NULL WHERE ID = {}", r.offers[0].id)).await.unwrap();
     let before = m.lock().unwrap().calls.len();
     let rep = apply::refresh(&db, &a, &c, Scope::Part(b), u32::MAX).await.unwrap();
     assert_eq!((rep.checked, rep.updated, rep.unchanged, rep.calls, rep.skipped), (5, 1, 4, 1, 0), "{rep:?}");
+    // a refresh of one part is not the "last refresh" of the settings page
+    let st = digikey::status(&ElagerIni::load(d.path().join("ElageR.ini")).unwrap()).await;
+    assert!(st.last_refresh.is_none());
     assert_eq!(m.lock().unwrap().calls.len(), before + 1, "asked fresh, once");
     let row = crud::get(&db, "bauteiladr", r.offers[0].id).await.unwrap().unwrap();
     assert_eq!(row.float("epreis"), Some(1.65));
+    // EleLa's price per MengeEP follows, else the next edit would bring 2.0 back
+    assert_eq!(row.float("epreism"), Some(16.5));
     assert!(!matches!(row.get("wdatum"), None | Some(Value::Null)));
     assert_eq!(rep.items[0].stock, Some(234_567));
-    // the status keeps the last refresh
+    // a refresh of all offers: the status keeps it
+    apply::refresh(&db, &a, &c, Scope::All, u32::MAX).await.unwrap();
     let st = digikey::status(&ElagerIni::load(d.path().join("ElageR.ini")).unwrap()).await;
     assert_eq!(st.last_refresh.unwrap().checked, 5);
     // no calls left: nothing asked, all skipped

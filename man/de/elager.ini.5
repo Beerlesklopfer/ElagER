@@ -1626,7 +1626,7 @@ Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBAbgleich=0\fR,
 .br
 Siehe auch: \fB[DigiKey] AbgleichStunde\fR, \fB[DigiKey] AbgleichMax\fR
 .IP
-Nächtlicher Abgleich der DigiKey-Angebote (Lieferantenangebote mit der Adresse „DigiKey“): Preis und Datum der letzten Webabfrage (\fBWDatum\fR) neu, eine Abfrage je Bestellnummer. Läuft nur im Server mit der Oberfläche und nicht mit \fB\-\-readonly\fR.
+Nächtlicher Abgleich der DigiKey-Angebote (Lieferantenangebote mit der Adresse „DigiKey“): Preis und Datum der letzten Webabfrage (\fBWDatum\fR) neu, eine Abfrage je Bestellnummer. Läuft im Server, nicht mit \fB\-\-readonly\fR.
 .IP
 Beispiel:
 .EX
@@ -1668,7 +1668,7 @@ Wirksam: sofort: bei jeder Verwendung neu gelesen
 .br
 Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBAbgleichMax=200\fR, wenn der Schlüssel fehlt.
 .IP
-Höchstens so viele Abfragen macht ein Abgleich aller DigiKey-Angebote (nachts oder mit „Alle DigiKey-Angebote abgleichen“); der Rest folgt beim nächsten Mal. Er hört auch auf, wenn \fB[DigiKey] Tageslimit\fR oder das Tageslimit von DigiKey erreicht ist.
+Höchstens so viele Bestellnummern fragt ein Abgleich aller DigiKey-Angebote ab (nachts oder mit „Alle DigiKey-Angebote abgleichen“; meist ein Aufruf je Nummer, ein erneuertes Token oder eine Wiederholung nach 429 kommen hinzu). Die am längsten nicht geprüften Angebote kommen zuerst, der Rest folgt beim nächsten Mal. Er hört auch auf, wenn \fB[DigiKey] Tageslimit\fR oder das Tageslimit von DigiKey erreicht ist.
 .IP
 Beispiel:
 .EX

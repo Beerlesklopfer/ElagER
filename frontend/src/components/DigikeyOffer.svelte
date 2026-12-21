@@ -5,6 +5,7 @@
   // choose variant, packaging, price break and pack size, then store it as a
   // supplier offer (POST /api/shops/digikey/offer, right `bestellungen`). Only
   // the click writes; a missing DigiKey address is created only after asking.
+  import { untrack } from 'svelte';
   import Modal from './Modal.svelte';
   import DigikeySearch from './DigikeySearch.svelte';
   import { api } from '../lib/api.js';
@@ -28,7 +29,8 @@
   let pack = $state(1);
   let allBreaks = $state(false);
   let busy = $state(false);
-  $effect(() => { if (open) { product = null; variantId = part?.varianten?.[0]?.id ?? null; } });
+  // reset only when the dialog opens, not when the part reloads meanwhile
+  $effect(() => { if (open) untrack(() => { product = null; variantId = part?.varianten?.[0]?.id ?? null; }); });
 
   function pick(p) {
     product = p;

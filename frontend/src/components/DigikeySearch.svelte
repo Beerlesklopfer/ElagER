@@ -17,12 +17,14 @@
   let error = $state('');
   let result = $state(null);
   // the start text follows the caller until the user searched once
-  $effect(() => { if (!result) q = query; });
+  let searched = $state(false);
+  $effect(() => { if (!searched) q = query; });
 
   async function search(e) {
     e?.preventDefault();
     if (!q.trim() || busy) return;
     busy = true;
+    searched = true;
     error = '';
     try {
       result = await api.get(`/shops/digikey/search${qs({ q: q.trim(), limit: 20 })}`);

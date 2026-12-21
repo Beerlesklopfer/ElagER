@@ -19,7 +19,10 @@ export function offerPreview(v, breakQty, pack) {
   const p = Math.max(1, Math.floor(Number(pack) || 1));
   const b = v?.breaks?.find((x) => x.qty === Number(breakQty));
   if (!b) return null;
-  return { epreis: Math.round(b.unit_price * p * 1e5) / 1e5, vpemenge: p, epmenge: Math.max(1, Math.ceil(b.qty / p)), unit: b.unit_price };
+  const epmenge = Math.max(1, Math.ceil(b.qty / p));
+  // priced at the pieces really bought, like the server
+  const unit = unitPriceAt(v, epmenge * p) ?? b.unit_price;
+  return { epreis: Math.round(unit * p * 1e5) / 1e5, vpemenge: p, epmenge, unit };
 }
 
 /** Start values of the offer form for a product: its proposal, else the first break. */

@@ -196,7 +196,7 @@ async fn save_offer(db: &Db, actor: &Actor, part_id: i64, variant_id: i64, suppl
     drop(schema);
     let existing = db
         .query(
-            &format!("SELECT a.ID FROM bauteiladr a WHERE a.BauteilVariante_ID = ? AND a.Adr_ID = ? AND LOWER(a.BestellNr) = ? AND COALESCE(a.EPMenge, 1) = ? AND ABS(COALESCE(a.VPEMenge, 1) - ?) < 0.001{alive} ORDER BY a.ID"),
+            &format!("SELECT a.ID FROM bauteiladr a WHERE a.BauteilVariante_ID = ? AND a.Adr_ID = ? AND LOWER(a.BestellNr) = ? AND (CASE WHEN COALESCE(a.EPMenge, 0) <= 0 THEN 1 ELSE a.EPMenge END) = ? AND ABS((CASE WHEN COALESCE(a.VPEMenge, 0) <= 0 THEN 1 ELSE a.VPEMenge END) - ?) < 0.001{alive} ORDER BY a.ID"),
             &[Value::Int(variant_id), Value::Int(supplier_id), Value::Text(o.order_no.to_lowercase()), Value::Int(o.epmenge), Value::Float(o.vpemenge)],
         )
         .await?
@@ -326,6 +326,7 @@ pub async fn refresh(db: &Db, actor: &Actor, client: &Client, scope: Scope, max_
     let schema = db.schema().await;
     let alive = offer_alive(&schema);
     let wdatum = schema.has_col("bauteiladr", "WDatum");
+    let per_m = if schema.has_col("bauteiladr", "EPreisM") && schema.has_col("bauteiladr", "MengeEP") { ", a.EPreisM, a.MengeEP" } else { "" };
     drop(schema);
     let (cond, mut params) = match scope {
         Scope::All => (String::new(), vec![]),
@@ -333,9 +334,12 @@ pub async fn refresh(db: &Db, actor: &Actor, client: &Client, scope: Scope, max_
         Scope::Variant(id) => (" AND a.BauteilVariante_ID = ?".to_string(), vec![Value::Int(id)]),
     };
     params.insert(0, Value::Int(supplier));
+    // the longest unchecked first: a run that stops at its limit continues
+    // with the rest next time
+    let order = if wdatum { "a.WDatum IS NOT NULL, a.WDatum, " } else { "" };
     let rows = db
         .query(
-            &format!("SELECT a.ID, a.BauteilVariante_ID, a.BestellNr, a.EPreis, a.VPEMenge, a.EPMenge FROM bauteiladr a WHERE a.Adr_ID = ? AND a.BestellNr IS NOT NULL AND a.BestellNr <> ''{cond}{alive} ORDER BY a.BestellNr, a.ID"),
+            &format!("SELECT a.ID, a.BauteilVariante_ID, a.BestellNr, a.EPreis, a.VPEMenge, a.EPMenge{per_m} FROM bauteiladr a WHERE a.Adr_ID = ? AND a.BestellNr IS NOT NULL AND a.BestellNr <> ''{cond}{alive} ORDER BY {order}a.BestellNr, a.ID"),
             &params,
         )
         .await?;
@@ -375,8 +379,12 @@ pub async fn refresh(db: &Db, actor: &Actor, client: &Client, scope: Scope, max_
             r.checked += 1;
             let vpe = o.float("vpemenge").filter(|v| *v > 0.0).unwrap_or(1.0);
             let pieces = (o.float("epmenge").filter(|v| *v > 0.0).unwrap_or(1.0) * vpe).round() as i64;
-            let Some(unit) = unit_price_at(var, pieces).or(var.breaks.first().map(|b| b.unit_price)) else {
-                r.failed.push(RefreshFailure { order_no: nr.clone(), offer_ids: vec![id], error: "DigiKey nennt keinen Preis".into() });
+            let Some(unit) = unit_price_at(var, pieces) else {
+                let error = match var.breaks.first() {
+                    Some(b) => format!("DigiKey verkauft {nr} erst ab {} Stück, das Angebot gilt für {pieces}", b.qty),
+                    None => "DigiKey nennt keinen Preis".into(),
+                };
+                r.failed.push(RefreshFailure { order_no: nr.clone(), offer_ids: vec![id], error });
                 continue;
             };
             let new_price = (unit * vpe * 100_000.0).round() / 100_000.0;
@@ -385,6 +393,13 @@ pub async fn refresh(db: &Db, actor: &Actor, client: &Client, scope: Scope, max_
             let mut d = crate::db::crud::Data::new();
             if changed {
                 d.insert("epreis".into(), Value::Float(new_price));
+                // EleLa's price per `MengeEP` pieces follows, else it would
+                // bring the old price back on the next edit
+                if let Some(m) = o.float("mengeep").filter(|m| *m > 0.0) {
+                    if o.get("epreism").is_some_and(|v| !matches!(v, Value::Null)) {
+                        d.insert("epreism".into(), Value::Float((new_price * m * 100_000.0).round() / 100_000.0));
+                    }
+                }
             }
             if wdatum {
                 d.insert("wdatum".into(), Value::Date(crate::domain::today()));
@@ -400,7 +415,9 @@ pub async fn refresh(db: &Db, actor: &Actor, client: &Client, scope: Scope, max_
             r.items.push(RefreshItem { offer_id: id, variant_id: o.int("bauteilvariante_id"), order_no: nr.clone(), old_price: old, new_price, stock: var.stock });
         }
     }
-    super::digikey::remember_refresh(client.config(), &r).await;
+    if matches!(scope, Scope::All) {
+        super::digikey::remember_refresh(client.config(), &r).await;
+    }
     Ok(r)
 }
 

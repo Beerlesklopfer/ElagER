@@ -19,6 +19,7 @@
   import DocLink from '../components/DocLink.svelte';
   import Photo from '../components/Photo.svelte';
   import { shopUrl } from '../lib/shop.js';
+  import { can, loggedIn } from '../lib/auth.svelte.js';
   import PathField from '../components/PathField.svelte';
   import CadVariant from '../components/CadVariant.svelte';
   import PhotoManager from '../components/PhotoManager.svelte';
@@ -655,7 +656,7 @@
         {/if}
         <div class="row">
           <button class="btn" onclick={newSupplier}>{t('supplier.new')}</button>
-          {#if digikeyReady()}
+          {#if digikeyReady() && (!loggedIn() || can('bestellungen'))}
             <button class="btn" onclick={() => (dkOpen = true)} disabled={!d.varianten.length} title={d.varianten.length ? t('shops.limit_hint') : t('shops.need_variant')}>{t('shops.digikey_search')}</button>
             {#if hasDigikeyOffer}<button class="btn" onclick={refreshDigikey} disabled={dkBusy} title={t('shops.limit_hint')}>{t('shops.refresh_part')}</button>{/if}
           {/if}

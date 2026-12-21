@@ -74,10 +74,10 @@ Was nicht klappt (Download-Sperre eines Herstellers, Bild in einem anderen Forma
 ## Abgleich
 
 - **Im Bauteil:** Reiter Lieferanten, **Mit DigiKey abgleichen** (sichtbar, sobald ein DigiKey-Angebot da ist).
-- **Alle:** Einstellungen → Händler → **Alle DigiKey-Angebote abgleichen**, höchstens [`AbgleichMax`]({{< relref "elager-ini.md#digikey-abgleichmax" >}}) Abfragen (Standard 200); der Rest folgt beim nächsten Mal.
-- **Nachts:** mit [`Abgleich=1`]({{< relref "elager-ini.md#digikey-abgleich" >}}) einmal am Tag zur [`AbgleichStunde`]({{< relref "elager-ini.md#digikey-abgleichstunde" >}}) (Standard 3 Uhr), ebenfalls höchstens `AbgleichMax` Abfragen. Standard ist aus. Der Abgleich läuft nur im Server mit Oberfläche und nicht mit `--readonly`; im Änderungsprotokoll steht er als Benutzer „DigiKey-Abgleich“.
+- **Alle:** Einstellungen → Händler → **Alle DigiKey-Angebote abgleichen**, höchstens [`AbgleichMax`]({{< relref "elager-ini.md#digikey-abgleichmax" >}}) Bestellnummern (Standard 200); die am längsten nicht geprüften kommen zuerst, der Rest folgt beim nächsten Mal.
+- **Nachts:** mit [`Abgleich=1`]({{< relref "elager-ini.md#digikey-abgleich" >}}) einmal am Tag zur [`AbgleichStunde`]({{< relref "elager-ini.md#digikey-abgleichstunde" >}}) (Standard 3 Uhr), ebenfalls höchstens `AbgleichMax` Bestellnummern. Standard ist aus. Der Abgleich läuft im Server, nicht mit `--readonly`; im Änderungsprotokoll steht er als Benutzer „DigiKey-Abgleich“.
 
-Je Bestellnummer fragt der Abgleich DigiKey einmal neu (ohne Zwischenspeicher) und setzt für jedes Angebot den Preis der Staffel, die zu „ab Menge“ × Packung passt, dazu `WDatum`. Den **Bestand bei DigiKey** zeigt er im Ergebnis, speichert ihn aber nicht: EleLa hat dafür keine Spalte. Eine Bestellnummer, die DigiKey nicht mehr kennt, wird als Fehler gemeldet und bleibt unverändert.
+Je Bestellnummer fragt der Abgleich DigiKey einmal neu (ohne Zwischenspeicher) und setzt für jedes Angebot den Preis der Staffel, die zu „ab Menge“ × Packung passt, dazu `WDatum`. Den **Bestand bei DigiKey** zeigt er im Ergebnis, speichert ihn aber nicht: EleLa hat dafür keine Spalte. Eine Bestellnummer, die DigiKey nicht mehr kennt, oder ein Angebot unter DigiKeys kleinster Staffel wird als Fehler gemeldet und bleibt unverändert. Hat ein Angebot auch „E-Preis je Menge“ (`EPreisM`), zieht ElagER ihn mit.
 
 ## KI-Schnittstelle: supplier_lookup
 
