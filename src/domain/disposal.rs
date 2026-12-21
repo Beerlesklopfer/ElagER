@@ -610,7 +610,7 @@ async fn write_tx(tx: &mut Tx, actor: &Actor, p: &mut Plan, belegnr: Option<&str
             opt_int(write_off),
             opt_int(other),
             opt_int(afa_id),
-            bytes.map(Value::Blob).unwrap_or(Value::Null),
+            bytes.map(Value::Blob).unwrap_or(Value::NullOf(crate::db::schema::ColKind::Blob)),
             name.map(Value::Text).unwrap_or(Value::Null),
             typ.map(Value::Text).unwrap_or(Value::Null),
             sha.map(Value::Text).unwrap_or(Value::Null),
