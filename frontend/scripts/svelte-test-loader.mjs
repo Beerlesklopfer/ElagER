@@ -7,6 +7,19 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { compile, compileModule } from 'svelte/compiler';
 
+// The "browser" export condition for our own code, Svelte and esm-env (Svelte's client
+// runtime), not for everything: jsdom itself must get the Node builds of its
+// dependencies (with --conditions=browser it gets the stub of ws and its WebSocket fails).
+const BROWSER_PKGS = /\/node_modules\/(svelte|esm-env)\//;
+export function resolve(specifier, context, next) {
+  const parent = context.parentURL ?? '';
+  const ours = !parent.includes('/node_modules/') || BROWSER_PKGS.test(parent);
+  if (ours && !context.conditions.includes('browser')) {
+    return next(specifier, { ...context, conditions: ['browser', ...context.conditions] });
+  }
+  return next(specifier, context);
+}
+
 export function load(url, context, next) {
   const path = url.startsWith('file:') ? fileURLToPath(url) : null;
   if (path && (path.endsWith('.svelte') || path.endsWith('.svelte.js'))) {
