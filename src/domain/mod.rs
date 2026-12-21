@@ -19,6 +19,7 @@ pub mod datasheet_text;
 pub mod datasheets;
 pub mod ecad;
 pub mod fachraster;
+pub mod disposal;
 pub mod fixedassets;
 pub mod firmware;
 pub mod folderlocks;

@@ -760,7 +760,7 @@ SKR04;4582;Statistisches Konto Erlöse steuerfrei und nicht steuerbar (EÜR);ert
 SKR04;4589;Gegenkonto 4580 - 4582 bei Aufteilung der Erlöse nach Steuersätzen (EÜR);ertrag;4;;gnucash
 SKR04;4590;Sachbezüge 19% USt;ertrag;4;;scka
 SKR04;4600;Unentgeltliche Wertabgaben;ertrag;4;;gnucash
-SKR04;4605;Entnahme von Gegenständen ohne USt;ertrag;4;;gnucash
+SKR04;4605;Entnahme von Gegenständen ohne USt;ertrag;4;Veräußerung oder Entnahme von Anlagevermögen;gnucash;1
 SKR04;4610;Entnahme Unternehmer (Waren) 7% USt;ertrag;4;;gnucash
 SKR04;4616;Entnahme durch den Unternehmer für Zwecke außerhalb des Unternehmens (Waren) 7 % USt;ertrag;4;;gnucash
 SKR04;4619;Entnahme Unternehmer (Waren) ohne USt;ertrag;4;;gnucash
@@ -844,7 +844,7 @@ SKR04;4844;Erlöse Sachanlageverkäufe steuerfrei §4 Nr. 1a;ertrag;4;;gnucash
 SKR04;4845;Erlöse aus Verkäufen Sachanlagevermögen 19 % USt (bei Buchgewinn);ertrag;4;;gnucash
 SKR04;4847;Erträge aus der Währungsumrechnung (nicht § 256a HGB);ertrag;4;;gnucash
 SKR04;4848;Erlöse Sachanlageverkäufe steuerfrei §4 Nr. 1b;ertrag;4;;gnucash
-SKR04;4849;Erlöse Sachanlageverkäufe;ertrag;4;;gnucash
+SKR04;4849;Erlöse Sachanlageverkäufe;ertrag;4;Veräußerung oder Entnahme von Anlagevermögen;gnucash;1
 SKR04;4850;Erlöse Verkäufe immat.Vermögensgegenst;ertrag;4;;gnucash
 SKR04;4851;Erlöse a. Verkäufen Finanzanlagen;ertrag;4;;gnucash
 SKR04;4852;Erlöse aus Verkäufen Finanzanlagen § 3 Nr. 40 EStG bzw. § 8b Abs. 2 KStG (bei Buchgewinn);ertrag;4;;gnucash
@@ -891,7 +891,7 @@ SKR04;4949;Verrechnete sonstige Sachbezüge ohne Umsatzsteuer;ertrag;4;;gnucash
 SKR04;4950;Sonstige betriebliche Erträge;ertrag;4;;scka
 SKR04;4955;Nicht steuerbare Umsätze;ertrag;4;;scka
 SKR04;4960;Periodenfremde Erträge;ertrag;4;;gnucash
-SKR04;4970;Versicherungsentschädigungen;ertrag;4;;gnucash
+SKR04;4970;Versicherungsentschädigungen;ertrag;4;Sonstige Betriebseinnahmen;gnucash;1
 SKR04;4972;Erstattungen Aufwendungsausgleichsgesetz;ertrag;4;;gnucash
 SKR04;4975;Investitionszuschüsse;ertrag;4;;gnucash
 SKR04;4980;Investitionszulagen;ertrag;4;;gnucash
@@ -1086,7 +1086,7 @@ SKR04;6220;Abschreibungen auf das Anlagevermögen;aufwand;6;AfA auf bewegliche W
 SKR04;6221;Abschreibungen auf Gebäude;aufwand;6;;gnucash
 SKR04;6222;Abschreibungen auf Kfz;aufwand;6;;gnucash
 SKR04;6223;Abschreibungen auf Gebäudeteil des häuslichen Arbeitszimmers;aufwand;6;;gnucash
-SKR04;6230;Außerplanmäßige Abschreibungen auf Sachanlagen;aufwand;6;;gnucash
+SKR04;6230;Außerplanmäßige Abschreibungen auf Sachanlagen;aufwand;6;AfA auf bewegliche Wirtschaftsgüter;gnucash;1
 SKR04;6231;Absetzung für außergewöhnliche technische und wirtschaftliche Abnutzung der Gebäude;aufwand;6;;gnucash
 SKR04;6232;Absetzung für außergewöhnliche technische und wirtschaftliche Abnutzung der Kfz;aufwand;6;;gnucash
 SKR04;6233;Absetzung für außergewöhnliche technische und wirtschaftliche Abnutzung sonstiger Wirtschaftsgüter;aufwand;6;;gnucash
@@ -1255,7 +1255,7 @@ SKR04;6889;Erlöse aus Verkäufen Sachanlagevermögen;aufwand;6;;gnucash
 SKR04;6890;Erlöse aus Verkäufen immaterieller Vermögensgegenstände;aufwand;6;;gnucash
 SKR04;6891;Erlöse aus Verkäufen Finanzanlagen;aufwand;6;;gnucash
 SKR04;6892;Erlöse aus Verkäufen Finanzanlagen 100 %/50 % nicht abzugsfähig (inländische Kap.Ges.);aufwand;6;;gnucash
-SKR04;6895;Anlagenabgänge Sachanlagen;aufwand;6;;gnucash
+SKR04;6895;Anlagenabgänge Sachanlagen;aufwand;6;Restbuchwert der ausgeschiedenen Anlagegüter;gnucash;1
 SKR04;6896;Anlagenabgänge immaterielle Vermögensgegenstände;aufwand;6;;gnucash
 SKR04;6897;Anlagenabgänge Finanzanlagen;aufwand;6;;gnucash
 SKR04;6898;Anlagenabgänge Finanzanlagen 100 %/50 % nicht abzugsfähig (inländische Kap.Ges.);aufwand;6;;gnucash

@@ -35,6 +35,7 @@ fn map(v: J) -> Map<String, J> {
 
 fn li(name: &str, preis: &str) -> LineInput {
     LineInput {
+        anlage_id: None,
         bezeichnung: name.into(),
         beschreibung: None,
         menge: d("1"),

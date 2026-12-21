@@ -223,6 +223,7 @@ impl OfferLine {
     /// The line as input of a new draft (new version, invoice).
     fn to_input(&self) -> LineInput {
         LineInput {
+            anlage_id: None,
             bezeichnung: self.bezeichnung.clone(),
             beschreibung: (!self.beschreibung.is_empty()).then(|| self.beschreibung.clone()),
             menge: self.menge,

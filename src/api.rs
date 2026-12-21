@@ -604,6 +604,10 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/accounts/{id}", get(chart_account_get).put(ledger_account_set).delete(chart_account_delete))
         .route("/sales/assets", get(assets_list))
         .route("/sales/assets/depreciation", get(depreciation_preview).post(depreciation_book))
+        .route("/sales/assets/{id}/disposal/preview", post(disposal_preview))
+        .route("/sales/assets/{id}/disposal", post(disposal_book).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 1024 * 1024)))
+        .route("/sales/assets/disposals/{id}/file", get(disposal_file))
+        .route("/sales/assets/disposals/{id}/cancel", post(disposal_cancel))
         .route("/sales/euer", get(euer_report))
         .route("/sales/euer.csv", get(euer_csv))
         .route("/sales/datev/settings", get(datev_settings).put(datev_settings_save))
@@ -1718,6 +1722,64 @@ struct DepreciationBody {
 async fn depreciation_book(State(st): State<Shared>, User(a): User, Json(b): Json<DepreciationBody>) -> R<domain::fixedassets::Depreciation> {
     confirmed(&Confirm { confirm: b.confirm }, "AfA buchen")?;
     Ok(Json(domain::fixedassets::book(&st.db, &a, b.jahr).await?))
+}
+
+/// What disposing of an asset would book (nothing written; JSON of `disposal::Input`).
+async fn disposal_preview(State(st): State<Shared>, Path(id): Path<i64>, Json(b): Json<domain::disposal::Input>) -> R<domain::disposal::Plan> {
+    Ok(Json(domain::disposal::preview(&st.db, id, &b).await?))
+}
+
+#[derive(Deserialize)]
+struct DisposalBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::disposal::Input,
+}
+
+/// Books the disposal of an asset (explicit): multipart with `felder` (JSON
+/// of `disposal::Input` plus `confirm: true`) and an optional file `datei`
+/// (receipt, police report).
+async fn disposal_book(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, mut form: axum::extract::Multipart) -> R<domain::disposal::Plan> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let bad = |e: axum::extract::multipart::MultipartError| DomainError::Invalid(format!("Upload abgebrochen: {}", e.body_text()));
+    let (mut felder, mut file) = (None, None);
+    while let Some(field) = form.next_field().await.map_err(bad)? {
+        match field.name().unwrap_or("") {
+            "felder" => felder = Some(field.text().await.map_err(bad)?),
+            "datei" => {
+                let name = field.file_name().unwrap_or("beleg").to_string();
+                let bytes = field.bytes().await.map_err(bad)?;
+                if !bytes.is_empty() {
+                    file = Some(domain::incoming::NewFile { name, bytes: bytes.to_vec() });
+                }
+            }
+            other => return Err(domain::invalid(format!("Unbekanntes Formularfeld „{other}“ (felder, datei)")).into()),
+        }
+    }
+    let felder = felder.ok_or_else(|| domain::invalid("felder fehlt"))?;
+    let body: DisposalBody = serde_json::from_str(&felder).map_err(|e| domain::invalid(format!("felder: {e}")))?;
+    confirmed(&Confirm { confirm: body.confirm }, "Anlagenabgang buchen")?;
+    Ok(Json(domain::disposal::book(&st.db, &a, id, &body.input, file).await?))
+}
+
+/// The file of a disposal (receipt, police report).
+async fn disposal_file(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let (name, typ, bytes) = domain::disposal::file(&st.db, id).await?;
+    stored_file(name, typ, bytes)
+}
+
+#[derive(Deserialize)]
+struct DisposalCancelBody {
+    #[serde(default)]
+    confirm: bool,
+    am: Option<chrono::NaiveDate>,
+}
+
+/// Reverses a direct disposal (explicit): the asset is active again.
+async fn disposal_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<DisposalCancelBody>) -> R<domain::disposal::Disposal> {
+    confirmed(&Confirm { confirm: b.confirm }, "Anlagenabgang stornieren")?;
+    Ok(Json(domain::disposal::cancel(&st.db, &a, id, b.am).await?))
 }
 
 async fn euer_report(State(st): State<Shared>, Query(f): Query<domain::euer::Filter>) -> R<domain::euer::Euer> {
@@ -7859,6 +7921,10 @@ mod login_tests {
             (Method::GET, "/sales/assets"),
             (Method::GET, "/sales/assets/depreciation"),
             (Method::POST, "/sales/assets/depreciation"),
+            (Method::POST, "/sales/assets/7/disposal/preview"),
+            (Method::POST, "/sales/assets/7/disposal"),
+            (Method::GET, "/sales/assets/disposals/7/file"),
+            (Method::POST, "/sales/assets/disposals/7/cancel"),
             (Method::GET, "/sales/datev/preview"),
             (Method::GET, "/sales/datev/settings"),
             (Method::PUT, "/sales/datev/settings"),

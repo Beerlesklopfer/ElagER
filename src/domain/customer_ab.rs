@@ -232,6 +232,7 @@ impl AbLine {
     /// The line as input of an invoice draft.
     fn to_invoice_input(&self) -> LineInput {
         LineInput {
+            anlage_id: None,
             bezeichnung: self.bezeichnung.clone(),
             beschreibung: (!self.beschreibung.is_empty()).then(|| self.beschreibung.clone()),
             menge: self.menge,
@@ -290,6 +291,7 @@ impl AbLineInput {
 
     fn line(&self) -> LineInput {
         LineInput {
+            anlage_id: None,
             bezeichnung: self.bezeichnung.clone(),
             beschreibung: self.beschreibung.clone(),
             menge: self.menge,
@@ -2253,6 +2255,7 @@ pub struct Invoiced {
 fn down_payment_lines(pos: &[AbLine], amount: Decimal, nummer: &str, small: bool) -> Vec<LineInput> {
     let text = format!("abzüglich Anzahlung laut Auftragsbestätigung {nummer}");
     let line = |kat: &str, stufe: Option<String>, net: Decimal| LineInput {
+        anlage_id: None,
         bezeichnung: text.clone(),
         beschreibung: None,
         menge: -Decimal::ONE,

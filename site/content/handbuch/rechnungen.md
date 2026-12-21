@@ -249,7 +249,40 @@ Ein Wirtschaftsgut, das länger im Betrieb bleibt und über der GWG-Grenze von 8
 4. **AfA buchen:** Im Reiter Anlagen das **Geschäftsjahr** wählen, **Vorschau** – sie zeigt je Anlage den Betrag, die Konten (AfA SKR03 4830, SKR04 6220 an das Anlagekonto) und den Restbuchwert danach. **Anlagen buchen** fragt noch einmal und bucht dann je Anlage **AfA an Anlagekonto** zum 31.12. (im laufenden Jahr mit heutigem Datum). Ein zweiter Lauf für dasselbe Jahr bucht nichts („Schon gebucht“). In einem festgeschriebenen Jahr lehnt ElagER ab; die AfA einer Anlage aus einem festgeschriebenen Jahr holt der Lauf des ersten offenen Jahres mit Hinweis nach. Nichts geschieht automatisch.
 5. **Storno:** Eine AfA-Buchung storniert man im **Journal** wie eine manuelle Buchung; danach bucht „AfA buchen“ sie für das Jahr neu.
 
-In der **EÜR** zählt die AfA als Ausgabe zum Buchungsdatum (Zeile „AfA auf bewegliche Wirtschaftsgüter“). Abgänge (Verkauf, Verschrottung, Entnahme ins Privatvermögen), Lieferantengutschriften zu einer Anlage und lineare AfA kommen später; eine Gutschrift mit Bezug auf einen Anlagebeleg lehnt die Freigabe bis dahin ab.
+In der **EÜR** zählt die AfA als Ausgabe zum Buchungsdatum (Zeile „AfA auf bewegliche Wirtschaftsgüter“). Lieferantengutschriften zu einer Anlage und lineare AfA kommen später; eine Gutschrift mit Bezug auf einen Anlagebeleg lehnt die Freigabe bis dahin ab.
+
+#### Anlagenabgang
+
+Verlässt eine Anlage den Betrieb, bucht ElagER den **Abgang**. Die Anlage steht danach auf **abgegangen** (mit Datum, Art, Erlös bzw. Teilwert und Beleg), und „AfA buchen“ übergeht sie. Es gibt vier Arten:
+
+| Art | Buchungen | EÜR |
+|---|---|---|
+| **Verkauf** | Erlös: *Bank/Kasse/PayPal an Erlöse aus Anlagenverkäufen*; Restbuchwert: *Anlagenabgang an Anlagekonto* | Erlös als Einnahme („Veräußerung oder Entnahme von Anlagevermögen“), Restbuchwert als Ausgabe („Restbuchwert der ausgeschiedenen Anlagegüter“) |
+| **Verschrottung** | *Anlagenabgang an Anlagekonto* (Restbuchwert) | Restbuchwert als Ausgabe |
+| **Verlust/Defekt** (Diebstahl, Verlust, Defekt) | *Außerplanmäßige Abschreibung (AfaA) an Anlagekonto* (Restbuchwert); eine Versicherungsentschädigung gesondert: *Bank an Versicherungsentschädigungen*, gebucht am Tag, an dem sie eingeht | AfaA als Ausgabe (Zeile der AfA), Entschädigung als Einnahme („Sonstige Betriebseinnahmen“) |
+| **Entnahme ins Privatvermögen** | *Privatentnahmen an Entnahme von Gegenständen* (Teilwert, den du eingibst); Restbuchwert: *Anlagenabgang an Anlagekonto* | Teilwert als Einnahme, Restbuchwert als Ausgabe |
+
+Konten (alle mit „StB prüfen“ markiert, bis der Steuerberater sie bestätigt):
+
+| Buchungsfall | SKR03 | SKR04 |
+|---|---|---|
+| Erlöse aus Anlagenverkäufen (`anlage_erloes`) | 8829 | 4849 |
+| Anlagenabgang, Restbuchwert (`anlage_abgang`) | 2310 | 6895 |
+| Außerplanmäßige Abschreibung (`anlage_afaa`) | 4840 | 6230 |
+| Entnahme von Gegenständen (`entnahme_gegenstand`) | 8905 | 4605 |
+| Versicherungsentschädigung (`anlage_entschaedigung`) | 2742 | 4970 |
+
+Die SKR04-Nummern stammen aus dem GnuCash-Kontenrahmen, die SKR03-Nummern sind nach der DATEV-Systematik gewählt und **nicht geprüft** – der Steuerberater prüft sie und kann sie unter Kontenrahmen ändern.
+
+**Ablauf im Anlagenverzeichnis:** In der Zeile der Anlage **Abgang** – Art, Datum, bei Verkauf Erlös und Zahlungskonto (Bank, Kasse, PayPal; eigenes Bankkonto), bei Verlust/Defekt der **Grund (Pflicht)** und optional die Entschädigung mit dem Tag, an dem sie eingegangen ist (leer: Tag des Abgangs), bei Entnahme der **Teilwert**. Ein Beleg (Kaufvertrag, Anzeige, Foto) kann angehängt werden. **Vorschau** zeigt die Buchungen; **Abgang buchen** fragt noch einmal und bucht dann als Eigenbeleg. Ist der Restbuchwert 0 € (voll abgeschrieben) und fließt kein Geld, wird der Abgang nur vermerkt.
+
+**Verkauf per Rechnung:** In der Rechnungsposition unter **Anlagegut** die Anlage wählen (nur aktive Anlagen, nur als Kleinunternehmer). Beim **Ausstellen** bucht ElagER diese Position auf *Erlöse aus Anlagenverkäufen* statt auf Umsatzerlöse – kein doppelter Erlös – und bucht den Abgang (Restbuchwert) mit. Der Erlös zählt in der EÜR, wenn die Rechnung bezahlt ist. Der **Storno der Rechnung** nimmt den Abgang zurück; die Anlage ist wieder aktiv. Der Verkauf einer Anlage zählt **nicht zur Kleinunternehmergrenze** (§ 19 Abs. 2 UStG; Steuerberater prüft). Wurde der Kontenrahmen seit dem Kauf der Anlage gewechselt, lehnt das Ausstellen ab – dann den Abgang direkt buchen.
+
+**AfA im Jahr des Abgangs:** Die AfA früherer Jahre muss gebucht sein – sonst lehnt ElagER ab und verweist auf „AfA buchen“. Ist für das Abgangsjahr noch AfA fällig (digitales Wirtschaftsgut: volle AfA im Anschaffungsjahr, auch wenn die Anlage im selben Jahr wieder abgeht – Steuerberater prüft), bucht der Abgang sie mit; die Vorschau nennt sie.
+
+**Storno:** Ein direkter Abgang wird im Anlagenverzeichnis mit **Abgang stornieren** zurückgenommen (oder im Journal per Storno einer seiner Buchungen): alle Buchungen des Abgangs werden gegengebucht, die mitgebuchte AfA bleibt, die Anlage ist wieder **aktiv**. Ein zweiter Abgang derselben Anlage wird abgelehnt. Den Eingangsbeleg einer abgegangenen Anlage storniert man erst nach dem Abgang. Der Beleg des Abgangs öffnet sich per Klick (PDF in der Vorschau, andere Dateien als Download).
+
+Als **Regelbesteuerter** lehnt ElagER Verkauf und Entnahme mit Betrag noch ab (Umsatzsteuer darauf bucht ElagER nicht). Per KI: `dispose_asset` (ohne Bestätigung nur Vorschau) und `cancel_asset_disposal`.
 
 ### Wareneingang ohne Rechnung (WE/RE-Verrechnung)
 

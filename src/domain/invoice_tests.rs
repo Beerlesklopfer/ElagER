@@ -56,6 +56,7 @@ async fn setup(small_business: bool) -> (tempfile::TempDir, Db, Store) {
 
 fn li(name: &str, menge: &str, preis: &str) -> LineInput {
     LineInput {
+        anlage_id: None,
         bezeichnung: name.into(),
         beschreibung: None,
         menge: d(menge),
@@ -676,10 +677,10 @@ pub(crate) fn elela_stock_tables(b: Backend) -> Vec<String> {
 /// A database with the ElagER base, the sales tables and the few EleLa
 /// columns invoices read (`adr`, `projekt`).
 async fn fresh_server_db(url: String) -> Db {
-    use crate::db::{ddl, ddl_ab, ddl_anlage, ddl_bank, ddl_vorkasse, ddl_datev, ddl_incoming, ddl_journal, ddl_ledger, ddl_offers, ddl_orderconf, ddl_sales, ConnectOptions};
+    use crate::db::{ddl, ddl_ab, ddl_abgang, ddl_anlage, ddl_bank, ddl_vorkasse, ddl_datev, ddl_incoming, ddl_journal, ddl_ledger, ddl_offers, ddl_orderconf, ddl_sales, ConnectOptions};
     let db = Db::connect(ConnectOptions { url, readonly: false, create: false }).await.unwrap();
     let incoming = ddl_incoming::INCOMING_TABLES.iter().rev().chain(std::iter::once(&ddl_incoming::MAIL_TABLE));
-    for t in ddl_ab::TABLES.iter().rev().chain(ddl_vorkasse::TABLES.iter().rev()).chain(ddl_anlage::TABLES.iter().rev()).chain(ddl_orderconf::TABLES.iter().rev()).chain(ddl_bank::BANK_TABLES.iter().rev()).chain([&ddl_datev::TABLE, &ddl_ledger::TABLE]).chain(incoming).chain(ddl_journal::JOURNAL_TABLES.iter().rev()).chain(ddl_offers::OFFER_TABLES.iter().rev()).chain(ddl_sales::SALES_TABLES.iter().rev()) {
+    for t in std::iter::once(&ddl_abgang::TABLE).chain(ddl_ab::TABLES.iter().rev()).chain(ddl_vorkasse::TABLES.iter().rev()).chain(ddl_anlage::TABLES.iter().rev()).chain(ddl_orderconf::TABLES.iter().rev()).chain(ddl_bank::BANK_TABLES.iter().rev()).chain([&ddl_datev::TABLE, &ddl_ledger::TABLE]).chain(incoming).chain(ddl_journal::JOURNAL_TABLES.iter().rev()).chain(ddl_offers::OFFER_TABLES.iter().rev()).chain(ddl_sales::SALES_TABLES.iter().rev()) {
         let s = match db.backend {
             Backend::Postgres => format!("DROP TABLE IF EXISTS {t} CASCADE"),
             _ => format!("DROP TABLE IF EXISTS {t}"),
@@ -732,6 +733,8 @@ async fn fresh_server_db(url: String) -> Db {
     assert!(db.locked_unless(&[], probe, &ddl_vorkasse::statements(db.backend)).await.unwrap());
     // the order confirmations to customers (v50)
     assert!(db.locked_unless(&[], probe, &ddl_ab::statements(db.backend)).await.unwrap());
+    // the disposals of fixed assets (v51)
+    assert!(db.locked_unless(&[], probe, &ddl_abgang::statements(db.backend)).await.unwrap());
     db.reload_schema().await.unwrap();
     db
 }
@@ -851,6 +854,9 @@ async fn server_suite(db: &Db) {
 
     // v47: fixed assets and the yearly depreciation run
     Box::pin(crate::domain::fixedassets::tests::server_suite(db, &store)).await;
+
+    // v51: disposals of fixed assets (sale by invoice and directly, scrapping, loss, withdrawal)
+    Box::pin(crate::domain::disposal::tests::server_suite(db, &store)).await;
 
     // v48: the chart administration (rename, own accounts, deactivate, sync, CSV)
     Box::pin(crate::domain::chart::tests::server_suite(db)).await;

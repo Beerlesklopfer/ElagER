@@ -26,6 +26,7 @@ fn year() -> i32 {
 
 fn li(name: &str, menge: &str, preis: &str) -> LineInput {
     LineInput {
+        anlage_id: None,
         bezeichnung: name.into(),
         beschreibung: None,
         menge: d(menge),
