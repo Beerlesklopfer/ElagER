@@ -8,6 +8,7 @@
   import { route, go, replaceHash } from '../lib/router.svelte.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
+  import { liveReload } from '../lib/changes.js';
   import TypeTree from '../components/TypeTree.svelte';
   import Photo from '../components/Photo.svelte';
   import PartPopup from '../components/PartPopup.svelte';
@@ -59,6 +60,8 @@
     load();
   });
   function onQ() { clearTimeout(timer); timer = setTimeout(load, 200); }
+  // live refresh: parts, variants or stock changed elsewhere (the list holds no input)
+  $effect(() => liveReload(['part', 'variant', 'stock'], load));
 
   // "+" next to the type: new category below the type chosen on the left (top level without one)
   async function newType() {

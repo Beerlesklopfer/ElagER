@@ -1230,6 +1230,48 @@ Example:
 [KI]
 BelegeKontext=32768
 .EE
+.TP
+.B ChatTage
+Type: whole number
+.br
+Default: \fB30\fR
+.br
+Values: 1 to 3650 days
+.br
+Read by: \fBelager\fR (the server and its commands)
+.br
+Takes effect: immediately: read anew on every use
+.br
+See also: \fB[KI] ChatDatei\fR, handbook (German): KI-Schnittstelle (MCP)
+.IP
+Days a conversation of the AI chat in the camera window is kept after its last change. The server deletes older conversations itself: at start and once a day. Set in Settings → KI.
+.IP
+Example:
+.EX
+[KI]
+ChatTage=30
+.EE
+.TP
+.B ChatDatei
+Type: file
+.br
+Default: empty: \fBchat.sqlite\fR in the service's cache folder (\fB/var/cache/elager\fR for the server service), else in the user's cache folder (\fB~/.cache/elager\fR, Windows \fB%LOCALAPPDATA%\eelager\fR, macOS \fB~/Library/Caches/elager\fR)
+.br
+Values: path of an SQLite file; relative to the \fBelager.ini\fR; never inside a served folder (DocRoot)
+.br
+Read by: \fBelager\fR (the server and its commands)
+.br
+Takes effect: after a restart of ElagER
+.br
+See also: \fB[KI] ChatTage\fR, handbook (German): KI-Schnittstelle (MCP)
+.IP
+Own SQLite file with the history of the AI chat in the camera window – not the EleLa database. Kept are text, tool steps and the store-in/transfer cards with their state, never camera pictures. Every logged-in user sees only their own conversations, on any workstation; without a login the conversations belong to one fixed owner per access (this computer, token). Only one ElagER process opens the file (exclusive lock). A path inside a served folder is refused; behind the proxy it cannot be changed on the settings page.
+.IP
+Example:
+.EX
+[KI]
+ChatDatei=/var/cache/elager/chat.sqlite
+.EE
 .SS [KI <Name>]
 .PP
 One section per AI server: with an OpenAI-compatible API (e.g. LM Studio, Ollama, a local server) or, with \fB[KI <Name>] Typ\fR\fB=Anthropic\fR, the Claude API; the name after \fBKI \fR is the server's name, e.g. \fB[KI Lokal]\fR or \fB[KI Claude]\fR. An OpenAI-compatible section without \fB[KI <Name>] Url\fR is ignored. The settings page refuses a second section whose name differs only in case or repeated blanks.

@@ -28,6 +28,12 @@
 //! gone sends `"on": false`. The tab sends JPEG frames as binary WebSocket messages
 //! with a one-byte stream marker (see [`StreamCam::marker`]); each stream keeps only
 //! the latest frame in a `watch` channel that all its viewers read.
+//!
+//! Live refresh: every tab also hears what was committed to stock, boxes,
+//! parts, variants, orders, projects and incoming documents
+//! (`{"type":"changed","changes":[{kind,table,id}]}`, see `db::changes`) and
+//! reloads what it shows of it. A tab with the remote control switched off
+//! connects as `"passive"`: it only gets these events.
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket};
@@ -1040,14 +1046,22 @@ pub async fn serve_tab(st: crate::api::Shared, mut ws: WebSocket, session: Optio
     let Some(hello) = hello.filter(|h| h["type"] == "hello") else {
         return close(ws, "hello", "hello erwartet").await;
     };
+    // a tab with the remote control switched off only hears what changed
+    // (on a network server without token: a logged-in tab)
+    let passive = hello["passive"] == true;
     if let Err(e) = allowed(&st) {
-        return close(ws, "network", e).await;
+        if !(passive && session.is_some()) {
+            return close(ws, "network", e).await;
+        }
     }
     if let (Some(t), None) = (&st.token, &session) {
         let given = hello["token"].as_str().unwrap_or("");
         if !crate::api::constant_eq(given.as_bytes(), t.as_bytes()) {
             return close(ws, "token", "Anmeldung erforderlich (Token)").await;
         }
+    }
+    if passive {
+        return serve_passive(st, ws).await;
     }
     let user: String = hello["user"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(50).collect();
     let user = match &session {
@@ -1063,12 +1077,17 @@ pub async fn serve_tab(st: crate::api::Shared, mut ws: WebSocket, session: Optio
     // the camera chat so far (a reloaded tab shows it again)
     let history = json!({"type": "chat_history", "entries": st.ui.chat_history(&user)}).to_string();
     ok = ok && send(&mut ws, Message::Text(history.into())).await;
+    // committed changes of stock, boxes, parts, …: the tab reloads what is affected
+    let mut changes = Some(st.db.subscribe_changes());
     let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_EVERY, PING_EVERY);
     let mut last_heard = tokio::time::Instant::now();
     let mut lease = tokio::time::interval_at(tokio::time::Instant::now() + STREAM_LEASE_EVERY, STREAM_LEASE_EVERY);
     while ok {
         tokio::select! {
             _ = lease.tick() => st.ui.stream_lease(id),
+            ch = next_change(&mut changes) => {
+                ok = send(&mut ws, Message::Text(changed_msg(ch).into())).await;
+            }
             out = rx.recv() => match out {
                 Some(m) => ok = send(&mut ws, Message::Text(m.into())).await,
                 None => break,
@@ -1123,6 +1142,56 @@ pub async fn serve_tab(st: crate::api::Shared, mut ws: WebSocket, session: Optio
         }
     }
     st.ui.unregister(id);
+}
+
+/// A tab without remote control (`"passive": true` in its hello): not
+/// registered (the AI cannot steer it, no cameras, no chat), it only gets the
+/// change events. Names of tables and ids only, so on a network server
+/// without token a login is enough; a configured token is still checked.
+async fn serve_passive(st: crate::api::Shared, mut ws: WebSocket) {
+    let mut changes = Some(st.db.subscribe_changes());
+    let mut ok = send(&mut ws, Message::Text(json!({"type": "welcome", "client_id": null, "passive": true}).to_string().into())).await;
+    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_EVERY, PING_EVERY);
+    let mut last_heard = tokio::time::Instant::now();
+    while ok {
+        tokio::select! {
+            ch = next_change(&mut changes) => ok = send(&mut ws, Message::Text(changed_msg(ch).into())).await,
+            _ = ping.tick() => {
+                if last_heard.elapsed() >= IDLE_LIMIT {
+                    break;
+                }
+                ok = send(&mut ws, Message::Ping(Default::default())).await;
+            }
+            inc = ws.recv() => match inc {
+                // state reports and the like are not for a passive tab: heard, not used
+                Some(Ok(Message::Text(t))) if t.len() <= MAX_MESSAGE => last_heard = tokio::time::Instant::now(),
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => last_heard = tokio::time::Instant::now(),
+                _ => break,
+            },
+        }
+    }
+}
+
+/// The next batch of committed changes; `Err` when some were missed (the tab
+/// reloads everything). Never ready once the channel is closed.
+async fn next_change(rx: &mut Option<crate::db::changes::Receiver>) -> Result<crate::db::changes::Batch, ()> {
+    loop {
+        let Some(r) = rx.as_mut() else { return std::future::pending().await };
+        match r.recv().await {
+            Ok(b) => return Ok(b),
+            Err(broadcast::error::RecvError::Lagged(_)) => return Err(()),
+            Err(broadcast::error::RecvError::Closed) => *rx = None,
+        }
+    }
+}
+
+/// The message telling a tab what changed: `{"type":"changed","changes":[{kind,table,id}]}`,
+/// or `"all": true` when changes were missed. Names only, never data.
+fn changed_msg(ch: Result<crate::db::changes::Batch, ()>) -> String {
+    match ch {
+        Ok(b) => json!({"type": "changed", "changes": &*b}).to_string(),
+        Err(()) => json!({"type": "changed", "changes": [], "all": true}).to_string(),
+    }
 }
 
 /// One send with a time limit; false: the tab is gone or stuck.
@@ -1436,6 +1505,22 @@ mod tests {
         hub.unregister(cam);
         assert!(call.await.unwrap().unwrap_err().to_string().contains("geschlossen"));
         assert!(hub.add_frame(cam, cmd, &key, jpeg).is_err());
+    }
+
+    #[tokio::test]
+    async fn committed_changes_reach_the_tabs_as_names_only() {
+        let tx = crate::db::changes::channel();
+        let mut rx = Some(tx.subscribe());
+        crate::db::changes::send(&tx, vec![crate::db::changes::Change { kind: "box", table: "kiste".into(), id: Some(7) }]);
+        let m: J = serde_json::from_str(&changed_msg(next_change(&mut rx).await)).unwrap();
+        assert_eq!(m, json!({"type": "changed", "changes": [{"kind": "box", "table": "kiste", "id": 7}]}));
+        // missed batches: reload everything
+        let m: J = serde_json::from_str(&changed_msg(Err(()))).unwrap();
+        assert_eq!(m["all"], true);
+        // the channel gone: never ready (no busy loop)
+        drop(tx);
+        assert!(tokio::time::timeout(Duration::from_millis(50), next_change(&mut rx)).await.is_err());
+        assert!(rx.is_none());
     }
 
     fn next_msg(rx: &mut mpsc::Receiver<String>) -> J {

@@ -12,6 +12,7 @@
   import { fail, toast } from '../lib/toast.svelte.js';
   import { notifyReceipt } from '../lib/wenr.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
+  import { liveReload } from '../lib/changes.js';
   import FormDialog from '../components/FormDialog.svelte';
   import Photo from '../components/Photo.svelte';
   import Modal from '../components/Modal.svelte';
@@ -86,6 +87,8 @@
     try { rows = await api.get(`/orders${qs({ archiv: archive, q: f, anzeige: shownState || null })}`); shownQ = f; } catch (e) { fail(e); }
   }
   $effect(() => { archive; shownState; load(); });
+  // live refresh: order lines, stock or parts changed elsewhere (dialogs keep their own values)
+  $effect(() => liveReload(['order', 'stock', 'variant', 'part'], () => { load(); poPanel?.reload(); }));
   $effect(() => { if (!lookups.boxes.length) loadLookups().catch(() => {}); });
   function onQ() { clearTimeout(timer); timer = setTimeout(load, 200); }
 

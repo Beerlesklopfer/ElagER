@@ -67,8 +67,10 @@
   let docsModel = $state('');
   // pages per document and the model's context window ('' = defaults 2 and 32768)
   let docsPages = $state('');
+  // days the server keeps the conversations of the camera chat ([KI] ChatTage)
+  let chatDays = $state('');
   let docsCtx = $state('');
-  let orig = $state({ docsOn: false, docsServer: '', docsModel: '', docsPages: '', docsCtx: '' });
+  let orig = $state({ docsOn: false, docsServer: '', docsModel: '', docsPages: '', docsCtx: '', chatDays: '' });
   let origDefault = '';
   let nextId = 0;
   let saving = $state(false);
@@ -143,9 +145,10 @@
     origSearch = (first('KI', 'Suche')?.value ?? '').trim();
     search = origSearch;
     const dv = (k) => (first('KI', k)?.value ?? '').trim();
-    const o = { docsOn: ['1', 'true', 'yes'].includes(lc(dv('Belege'))), docsServer: dv('BelegeServer'), docsModel: dv('BelegeModell'), docsPages: dv('BelegeSeiten'), docsCtx: dv('BelegeKontext') };
+    const o = { docsOn: ['1', 'true', 'yes'].includes(lc(dv('Belege'))), docsServer: dv('BelegeServer'), docsModel: dv('BelegeModell'), docsPages: dv('BelegeSeiten'), docsCtx: dv('BelegeKontext'), chatDays: dv('ChatTage') };
     orig = o;
     docsPages = o.docsPages;
+    chatDays = o.chatDays;
     docsCtx = o.docsCtx;
     docsOn = o.docsOn;
     docsServer = o.docsServer ? String(list.find((s) => lc(s.name) === lc(o.docsServer))?.id ?? 'raw') : '';
@@ -255,6 +258,7 @@
     if (ds !== orig.docsServer) out.push({ section: 'KI', key: 'BelegeServer', value: ds || null });
     if (docsModel.trim() !== orig.docsModel) out.push({ section: 'KI', key: 'BelegeModell', value: docsModel.trim() || null });
     if (String(docsPages ?? '').trim() !== orig.docsPages) out.push({ section: 'KI', key: 'BelegeSeiten', value: String(docsPages ?? '').trim() || null });
+    if (String(chatDays ?? '').trim() !== orig.chatDays) out.push({ section: 'KI', key: 'ChatTage', value: String(chatDays ?? '').trim() || null });
     if (String(docsCtx ?? '').trim() !== orig.docsCtx) out.push({ section: 'KI', key: 'BelegeKontext', value: String(docsCtx ?? '').trim() || null });
     return out;
   });
@@ -278,7 +282,8 @@
   const searchError = $derived(search.trim() && !/^https?:\/\/\S+$/i.test(search.trim()) ? t('aiset.err_url') : '');
   const intIn = (v, min, max) => { const t = String(v ?? '').trim(); return !t || (/^\d+$/.test(t) && +t >= min && +t <= max); };
   const docsError = $derived(!intIn(docsPages, 1, 5) || !intIn(docsCtx, 4096, 1048576) ? t('aiset.docs_err') : '');
-  const invalid = $derived(visible.some((s) => error(s)) || !!searchError || !!docsError);
+  const chatDaysError = $derived(!intIn(chatDays, 1, 3650) ? t('aiset.chat_days_err') : '');
+  const invalid = $derived(visible.some((s) => error(s)) || !!searchError || !!docsError || !!chatDaysError);
 
   function add() {
     const s = { id: nextId++, section: '', saved: false, typ: 'openai', name: '', origName: '', url: '', ca: '', orig: { url: '', ca: '', typ: 'openai' }, keySet: false, key: '', removeKey: false, deleted: false, keys: [], models: [], legacyModel: '', maxNum: 0 };
@@ -733,6 +738,17 @@
       <span class="hint">{t('aiset.docs_hint')}</span>
     </section>
   {/if}
+
+  <section class="panel">
+    <h3>{t('aiset.chat_history')}</h3>
+    <div class="row docs">
+      <label class="f" for={`${uid}-chat-days`}>{t('aiset.chat_days')} <span class="mono key">[KI] ChatTage</span>
+        <input id={`${uid}-chat-days`} type="number" min="1" max="3650" placeholder="30" bind:value={chatDays} disabled={ro} title={roTitle} />
+      </label>
+    </div>
+    {#if chatDaysError}<span class="bad small">{chatDaysError}</span>{/if}
+    <span class="hint">{t('aiset.chat_days_hint')}</span>
+  </section>
 
   {#if changes.length || renames.length}
     <div class="savebar panel" role="region" aria-label={t('ini.unsaved', { n: changes.length + renames.length })}>

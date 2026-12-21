@@ -83,7 +83,9 @@
       // pictures frozen for one user are not for the next one's AI
       releasePictures();
       // the cameras are shared only with the remote control on
-      if (session.remote) { startRemote(); resumeCameras(); } else stopCameras();
+      // without it the tab still hears what changed (live refresh), nothing more
+      startRemote(!session.remote);
+      if (session.remote) resumeCameras(); else stopCameras();
     }), 600);
     return () => clearTimeout(t);
   });

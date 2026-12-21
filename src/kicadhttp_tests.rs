@@ -62,6 +62,7 @@ fn state_ini(db: Db, loopback_only: bool, token: Option<&str>, elager_ini: std::
         elager_ini,
         settings_locked: None,
         ui: Default::default(),
+        chats: Default::default(),
         auth: Arc::new(crate::auth::Auth::new(false, false)),
     })
 }

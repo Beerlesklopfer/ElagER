@@ -813,6 +813,20 @@ cuando existe y ElagER puede escribir en él.
 Un directorio de copias dentro de una carpeta publicada
 .RB ( "[Dateien] DocRoot" )
 se rechaza: guardar falla con un mensaje en vez de copiar allí credenciales.
+.TP
+.I /var/cache/elager/chat.sqlite
+Historial del chat de IA de la ventana de cámara (paquete de servidor en
+Linux; carpeta creada por el paquete y por
+.B CacheDirectory=
+de la unidad, propietario elager:elager, modo 0700).
+Sin el servicio:
+.I chat.sqlite
+en la carpeta de caché del usuario.
+Otro lugar:
+.BR "[KI] ChatDatei" ;
+cuánto tiempo se guardan las conversaciones:
+.BR "[KI] ChatTage" .
+Nunca imágenes de cámara; se borra al purgar el paquete.
 .SH FUNCIONAMIENTO EN SEGUNDO PLANO
 .B elager serve
 (y

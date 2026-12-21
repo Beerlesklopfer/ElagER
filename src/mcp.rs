@@ -4160,6 +4160,7 @@ mod tests {
             elager_ini: std::path::PathBuf::from("/nonexistent/ElageR.ini"),
             settings_locked: None,
             ui: Default::default(),
+            chats: Default::default(),
             auth: Default::default(),
         })
     }
@@ -4172,6 +4173,34 @@ mod tests {
         let res = &r["result"];
         let text = res["content"][0]["text"].as_str().unwrap().to_string();
         (res["isError"].as_bool().unwrap(), serde_json::from_str(&text).unwrap_or(J::String(text)))
+    }
+
+    /// A change made by the AI over MCP reaches the open GUIs like one made in the GUI:
+    /// the committed transfer is reported with its storage places, a refused one not at all.
+    #[tokio::test]
+    async fn mcp_changes_are_reported_to_the_guis() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        db.execute_raw(
+            "INSERT INTO kiste (ID, Bezeichnung) VALUES (5, 'Sortiment'), (6, 'ESP Module');
+             INSERT INTO tree_typ (ID, Bezeichnung) VALUES (1, 'Module');
+             INSERT INTO bauteil (ID, Bezeichnung, tree_typ_ID) VALUES (10, 'nanoESP32-C6', 1);
+             INSERT INTO bauteilvariante (ID, Bauteil_ID, Bezeichnung, SMD, Status) VALUES (20, 10, 'Modul', 0, 0);
+             INSERT INTO bauteilkiste (ID, Bauteil_ID, BauteilVariante_ID, Kiste_ID, LagerNr, Menge, Status) VALUES (30, 10, 20, 5, '01', 4, 0);",
+        )
+        .await
+        .unwrap();
+        let st = state(db.clone(), false);
+        let mut rx = db.subscribe_changes();
+        let (err, _) = call(&st, "transfer_stock", json!({"from_bauteilkiste_id": 30, "to_box_id": 99, "quantity": 1})).await;
+        assert!(err, "no such box");
+        assert!(rx.try_recv().is_err(), "a refused call reports nothing");
+        let (err, r) = call(&st, "transfer_stock", json!({"from_bauteilkiste_id": 30, "to_box_id": 6, "quantity": 4})).await;
+        assert!(!err, "{r}");
+        let b = rx.try_recv().unwrap();
+        assert!(b.iter().all(|c| c.kind == "stock"), "{b:?}");
+        assert!(b.iter().any(|c| c.table == "bauteilkiste"), "{b:?}");
+        assert!(b.iter().any(|c| c.table == "bauteilbewegung"), "{b:?}");
     }
 
     /// The mail tools: reading ones read-only, mail_send destructive and only

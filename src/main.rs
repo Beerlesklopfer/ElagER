@@ -752,6 +752,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                 elager_ini: elager_ini.path.clone(),
                 settings_locked: settings_locked.clone(),
                 ui: Default::default(),
+                chats: Default::default(),
                 auth: login,
                 read_token: uuid::Uuid::new_v4().simple().to_string(),
             });
@@ -819,6 +820,11 @@ async fn run(mut cli: Cli) -> Result<()> {
                     let _ = tokio::task::spawn_blocking(move || domain::lineview::remove_stale(s)).await;
                 }
             });
+            // chat history of the camera AI chat (own SQLite file): opened now, old
+            // conversations purged now and once a day (`[KI] ChatTage`); only with the GUI
+            if http.is_some() {
+                tokio::spawn(aichat::store::purge_loop(state.clone()));
+            }
             // replies to project-related mails into the project folders (`[Mail] Antwortabruf`)
             if !state.db.readonly {
                 projectmail::spawn_poller(api::mail_ctx(&state));
@@ -873,6 +879,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                 elager_ini: elager_ini.path.clone(),
                 settings_locked: Some("MCP über stdio".into()),
                 ui: Default::default(),
+                chats: Default::default(),
                 auth: Default::default(),
                 read_token: uuid::Uuid::new_v4().simple().to_string(),
             });

@@ -231,4 +231,27 @@ Der Schlüssel verlässt den Server nie: Die Oberfläche zeigt ihn nicht, er ste
 - Danach steht das Ergebnis im Chat, z. B. „Eingelagert: Bauteil NE555, Variante DIP-8, Kiste „Kiste 22“, Fach 07: 0 → 20“. Die KI liest es bei der nächsten Frage mit. **„Verwerfen“** lässt die Karte fallen.
 - Die KI selbst schreibt nie: Sie schlägt nur vor, ausgeführt wird erst mit dem Knopf.
 
+**Umlagern per Karte:** Liegt die Variante schon an einem Lagerplatz und soll nur woanders hin (z. B. „lager die nanoESP32-C6 nach ESP Module um“), schlägt die KI statt einer zweiten Einlagern-Karte eine **Umlagern-Karte** vor – ein zweites Einlagern würde den Bestand verdoppeln.
+
+- Die Karte zeigt **Bauteil und Variante**, die **Quelle** (Kiste, Fach, Bestand dort) und das **Ziel** (Kiste und Fach; ohne Fach schlägt ElagER den Platz der Variante in dieser Kiste vor, sonst ein freies Fach) und die **Menge** (ohne Angabe der ganze Bestand der Quelle). Ziel und Menge lassen sich ändern.
+- **„Umlagern“** bucht wie „Umlagern“ im Lager: Abgang an der Quelle, Zugang am Ziel, beide im Journal („Umlagerung nach …“ / „Umlagerung von …“), in **einer** Transaktion mit den Prüfungen, unter dem angemeldeten Benutzer (Recht **Bestand**). Mehr als an der Quelle liegt, wird abgelehnt; ein Fach mit einer anderen Variante nur nach Bestätigung.
+- Danach steht „Umgelagert: …“ mit beiden Ständen im Chat.
+
+**Chatverlauf:** Die Gespräche bleiben auf dem Server, nicht nur im Browser: Ein Neuladen (F5) oder ein anderer Arbeitsplatz zeigt das letzte Gespräch wieder, mit den Werkzeugschritten und den Karten samt Stand (vorgeschlagen, ausgeführt, verworfen). **Kamerabilder werden nicht gespeichert** – im wiederhergestellten Gespräch steht nur, wie viele mitgingen.
+
+- **„Neues Gespräch“** beginnt ein neues; die früheren stehen in der Liste **„Frühere Gespräche“** oben im Chat und lassen sich wieder öffnen.
+- Jeder angemeldete Benutzer sieht nur **seine eigenen** Gespräche, an jedem Arbeitsplatz. Ohne Anmeldung gehören sie einem festen Besitzer je Zugang: alle Zugriffe dieses Rechners (lokaler Server) teilen sich einen Verlauf, ebenso alle mit dem Token. Der Kopf `X-ElageR-User` zählt dafür nicht, weil ihn jeder setzen kann.
+- Gespeichert wird in einer **eigenen SQLite-Datei**, nie in der EleLa-Datenbank: beim Serverdienst `/var/cache/elager/chat.sqlite` (außerhalb der freigegebenen Ordner), sonst `chat.sqlite` im Cache-Ordner des Benutzers; anders mit [`[KI] ChatDatei`]({{< relref "elager-ini.md#ki-chatdatei" >}}). Nur ein ElagER-Prozess öffnet die Datei.
+- **Aufbewahrung:** Einstellungen → KI → **Chatverlauf**, „Gespräche behalten (Tage)“ ([`[KI] ChatTage`]({{< relref "elager-ini.md#ki-chattage" >}}), Standard 30). Ältere Gespräche löscht der Server selbst, beim Start und einmal am Tag.
+- Zwei Tabs mit demselben Gespräch: Es gilt, was zuletzt gespeichert wurde.
+
 Der frühere Weg, Fragen aus dem Kamera-Fenster für einen **externen** KI-Client wie Claude Code einzureihen (`ui_requests`), ist aus der Oberfläche entfernt; siehe [KI-Schnittstelle]({{< relref "ki-mcp.md#fragen-aus-dem-kamera-fenster" >}}).
+
+## Live-Aktualisierung
+
+Was in ElagER gebucht oder geändert wird – Bestand und Buchungen, Kisten (auch neu angelegte), Bauteile und Varianten, Bestellungen, Projekte, Eingangsbelege –, meldet der Server sofort nach dem Speichern an alle offenen Tabs, auch wenn die KI es über MCP oder die REST-API geändert hat. Die Seiten **Bauteile**, **Lager**, **Inventur**, **Bestellungen**, **Projekte** und **Eingangsbelege** und das Kamera-Fenster (Kistenliste und freie Fächer der Karten) laden dann nur das Betroffene neu, ohne F5.
+
+- **Ungespeicherte Eingaben gehen nie verloren:** Hat die Seite geänderte, noch nicht gespeicherte Felder, lädt sie nicht neu, sondern zeigt den Knopf **„Geändert – neu laden“**. Nach dem Speichern oder Verwerfen holt sie den neuen Stand von selbst. Eine Karte im Chat behält alles Eingetippte; neu geholt werden nur Kistenliste, freie Fächer und der Hinweis auf ein belegtes Fach.
+- Gemeldet werden nur Art, Tabelle und Nummer der Änderung, nie Daten. Die Meldungen kommen über die Verbindung der KI-Fernsteuerung; ist die Fernsteuerung aus, hört der Tab trotzdem mit (ohne dass die KI ihn steuern kann). Auf einem Netzwerkserver ohne Token braucht das eine Anmeldung.
+- Nicht gemeldet wird, was an ElagER vorbei in die Datenbank geschrieben wird (EleLa selbst, ein zweites Programm): Dafür gilt weiter F5.
+

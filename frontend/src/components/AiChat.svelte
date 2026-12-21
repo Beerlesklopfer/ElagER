@@ -7,10 +7,11 @@
   // back and proposes store-in cards; the user edits a card and runs it ("Einlagern").
   import { onMount, tick } from 'svelte';
   import { t } from '../lib/i18n.svelte.js';
-  import { chat, loadEndpoints, resetChat, send, readPrint, saveChoice, currentEndpoint, currentModel, currentVision, noteStored } from '../lib/aichat.svelte.js';
+  import { chat, loadEndpoints, resetChat, send, readPrint, saveChoice, currentEndpoint, currentModel, currentVision, noteStored, noteTransferred, restoreChat, openConversation, persist } from '../lib/aichat.svelte.js';
   import { choiceGroups, choiceLabel, choiceValue, parseChoice } from '../lib/aichoice.js';
   import { camera, takePictures, heldPictures, held, currentIndex } from '../lib/camera.svelte.js';
   import StoreInCard from './StoreInCard.svelte';
+  import TransferCard from './TransferCard.svelte';
   import { createHistory, historyKey } from '../lib/inputhistory.js';
   import { loginName } from '../lib/auth.svelte.js';
   import { session } from '../lib/session.svelte.js';
@@ -38,8 +39,12 @@
     }
   });
 
-  // read again on every opening: a [KI] section added meanwhile shows up
-  onMount(() => { loadEndpoints(); });
+  // read again on every opening: a [KI] section added meanwhile shows up; the conversation
+  // kept on the server comes back on the first opening in this tab (after F5, another PC)
+  onMount(() => { loadEndpoints(); restoreChat(); });
+  // older conversations of this user (newest first), the shown one marked
+  const older = $derived(chat.conversations.filter((c) => c.messages > 0 || c.id === chat.conversationId));
+  const when = (s) => (s ? new Date(s * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : '');
   const canPics = $derived(camera.live.length > 0);
   // server and model of this chat (chosen here for the session, remembered in this browser)
   const ep = $derived(chat.endpoints.length ? currentEndpoint() : null);
@@ -146,13 +151,21 @@
           {/each}
         </select>
       </label>
+      {#if older.length > 1 || (older.length === 1 && older[0].id !== chat.conversationId)}
+        <select class="history small" value={chat.conversationId ?? ''} onchange={(e) => { const v = Number(e.currentTarget.value); if (v) openConversation(v); }} aria-label={t('aichat.history')} title={t('aichat.history')} disabled={chat.busy}>
+          {#if chat.conversationId == null}<option value="">{t('aichat.history')} …</option>{/if}
+          {#each older as c (c.id)}<option value={c.id}>{c.title || t('aichat.untitled')} · {when(c.updated)}</option>{/each}
+        </select>
+      {/if}
       {#if chat.messages.length}<button type="button" class="btn small quiet" disabled={chat.busy} onclick={resetChat}>{t('aichat.reset')}</button>{/if}
     </div>
+    {#if chat.historyError}<p class="muted tiny" role="status">{t('aichat.history_error', { error: chat.historyError })}</p>{/if}
     {#if chat.messages.length || chat.busy}
       <div class="log" bind:this={log} aria-live="polite">
         {#each chat.messages as m, i (i)}
           <div class="msg {m.role}" class:err={m.error} class:question={m.question} class:note={m.note}>
-            {#if m.pics?.length}<div class="pics">{#each m.pics as u}<img src={u} alt={t('aichat.picture')} />{/each}</div>{/if}
+            {#if m.pics?.length}<div class="pics">{#each m.pics as u}<img src={u} alt={t('aichat.picture')} />{/each}</div>
+            {:else if m.pictures}<span class="muted tiny">{t('aichat.pictures_not_kept', { n: m.pictures })}</span>{/if}
             {#if m.notice}<div class="notice small" role="note">{m.notice}</div>{/if}
             <div class="text">{@html fmt(m.content)}</div>
             {#if m.steps?.length}
@@ -160,8 +173,12 @@
                 <ul>{#each m.steps as s}<li><span class="mono">{s.tool}</span> <span class="muted">{s.args}</span></li>{/each}</ul>
               </details>
             {/if}
-            {#each m.cards ?? [] as _, k (k)}
-              <StoreInCard bind:view={m.cards[k]} disabled={chat.busy} ondone={noteStored} />
+            {#each m.cards ?? [] as c, k (k)}
+              {#if c.kind === 'transfer'}
+                <TransferCard bind:view={m.cards[k]} disabled={chat.busy} ondone={noteTransferred} onstate={persist} />
+              {:else}
+                <StoreInCard bind:view={m.cards[k]} disabled={chat.busy} ondone={noteStored} onstate={persist} />
+              {/if}
             {/each}
             {#if m.role === 'assistant' && m.model && !m.error}<span class="muted tiny">{m.endpoint ? `${m.endpoint} · ` : ''}{m.model}</span>{/if}
           </div>
@@ -204,6 +221,7 @@
   .choice { display: flex; gap: 0.3rem; align-items: center; min-width: 0; flex: 1 1 12rem; }
   .choice select { min-width: 0; flex: 1; }
   .head .btn { margin-left: auto; }
+  .history { max-width: 14rem; min-width: 0; }
   .log { display: grid; gap: var(--s2); align-content: start; flex: 1 1 auto; min-height: 2.5rem; overflow: auto; padding: var(--s2); border: 1px solid var(--line); border-radius: var(--r-m); background: #fff; }
   .msg { display: grid; gap: 0.3rem; padding: var(--s2) var(--s3); border-radius: var(--r-m); max-width: 92%; }
   .msg.user { justify-self: end; background: var(--copper-tint); }

@@ -834,6 +834,20 @@ Ein Sicherungsverzeichnis in einem freigegebenen Ordner
 .RB ( "[Dateien] DocRoot" )
 wird abgelehnt: Das Speichern scheitert mit einer Meldung, statt Zugangsdaten
 dorthin zu kopieren.
+.TP
+.I /var/cache/elager/chat.sqlite
+Chatverlauf des KI-Chats im Kamerafenster (Server-Paket unter Linux; Ordner
+vom Paket und von
+.B CacheDirectory=
+der Unit angelegt, Besitzer elager:elager, Modus 0700).
+Ohne Dienst:
+.I chat.sqlite
+im Cache-Ordner des Benutzers.
+Anderer Ort:
+.BR "[KI] ChatDatei" ;
+wie lange Gespräche bleiben:
+.BR "[KI] ChatTage" .
+Nie Kamerabilder; beim Purge des Pakets entfernt.
 .SH HINTERGRUNDBETRIEB
 .B elager serve
 (und

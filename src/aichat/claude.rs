@@ -643,16 +643,23 @@ mod tests {
     async fn a_store_in_card_reaches_the_chat_column() {
         let card = json!({"part_name": "Wannenstecker 24-polig", "variant_name": "RM 2,54 (unsicher)", "quantity": 20, "compartment": "7"});
         let (url, seen) = claude_server(vec![
-            message("claude-opus-5-5", json!([{"type": "tool_use", "id": "t1", "name": "propose_store_in", "input": card}]), "tool_use"),
+            message("claude-opus-5-5", json!([{"type": "tool_use", "id": "t1", "name": "propose_store_in", "input": card}, {"type": "tool_use", "id": "t2", "name": "propose_transfer", "input": {"from_place_id": 30, "box_id": 6}}]), "tool_use"),
             message("claude-opus-5-5", json!([{"type": "text", "text": "Karte vorgeschlagen."}]), "end_turn"),
         ])
         .await;
         let dir = tempfile::tempdir().unwrap();
         let st = chat_state(dir.path(), &format!("[KI Claude]\nTyp=Anthropic\nUrl={url}\nApiKey=k-123\nModell1=claude-opus-5-5\n")).await;
         let r = chat(&st, ChatReq { messages: vec![Msg { role: "user".into(), content: "24 Pol, 20 Stk, bitte einlagern".into(), images: vec![] }], ..ask() }).await.unwrap();
-        assert_eq!(r.cards.len(), 1);
-        assert_eq!(r.cards[0].card.quantity, Some(20.0));
-        assert_eq!(r.cards[0].card.compartment.as_deref(), Some("07"));
+        assert_eq!(r.cards.len(), 2);
+        let crate::domain::storein::Proposal::StoreIn(c) = &r.cards[0] else { panic!("{:?}", r.cards[0]) };
+        assert_eq!(c.card.quantity, Some(20.0));
+        assert_eq!(c.card.compartment.as_deref(), Some("07"));
+        // the transfer card: shown with its kind (the place does not exist here: a warning)
+        let t = serde_json::to_value(&r.cards[1]).unwrap();
+        assert_eq!(t["kind"], "transfer");
+        assert!(t["from_place_id"].is_null(), "an unknown place is dropped: {t}");
+        assert!(t["warnings"].to_string().contains("#30"), "{t}");
+        assert_eq!(serde_json::to_value(&r.cards[0]).unwrap()["kind"], "store_in");
         let seen = seen.lock().unwrap().clone();
         let result = &seen[1].body["messages"][2]["content"][0];
         assert_eq!(result["tool_use_id"], "t1");

@@ -44,6 +44,8 @@ pub struct AppState {
     pub ui: Arc<crate::uihub::UiHub>,
     /// Login of browser users: sessions, failed logins (`auth`).
     pub auth: Arc<crate::auth::Auth>,
+    /// Chat history of the camera AI chat (own SQLite file, `aichat::store`).
+    pub chats: Arc<crate::aichat::store::ChatStore>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -410,9 +412,13 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
     }
     let r = match seg.as_slice() {
         // read-only POSTs: scans, previews, the read-only AI chat, the own password
-        ["scan"] | ["scan", "resolve"] | ["deliveries", "open"] | ["deliveries", "match"] | ["knowledge", "preview"] | ["ai", "chat"] | ["ai", "ocr"] | ["ai", "store-in", "check"] | ["ui", "frame"] => None,
+        ["scan"] | ["scan", "resolve"] | ["deliveries", "open"] | ["deliveries", "match"] | ["knowledge", "preview"] | ["ai", "chat"] | ["ai", "ocr"] | ["ai", "store-in", "check"] | ["ai", "transfer", "check"] | ["ui", "frame"] => None,
+        // the user's own chat history (own file, not the database; owner-scoped in `aichat::store`)
+        ["ai", "conversations"] | ["ai", "conversations", _] => None,
         // the store-in card of the AI chat books stock (new master data: `teile` too, in the handler)
         ["ai", "store-in"] => Some(Bestand),
+        // the transfer card books stock like transfer_stock
+        ["ai", "transfer"] => Some(Bestand),
         ["printers", "media", id, "preview"] | ["printers", id, "preview"] if num(id) => None,
         ["me", "password"] => None,
         // the own contact data and the own mailbox: every logged-in user (the handlers check the owner)
@@ -835,6 +841,10 @@ pub fn router(state: Shared) -> Router {
         .route("/ai/ocr", post(ai_ocr).layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)))
         .route("/ai/store-in", post(ai_store_in))
         .route("/ai/store-in/check", post(ai_store_in_check))
+        .route("/ai/transfer", post(ai_transfer))
+        .route("/ai/transfer/check", post(ai_transfer_check))
+        .route("/ai/conversations", get(ai_conversations).post(ai_conversation_new))
+        .route("/ai/conversations/{id}", get(ai_conversation).put(ai_conversation_save).delete(ai_conversation_delete))
         .route("/camera/stream", get(camera_stream))
         .route("/camera/tabs", get(camera_tabs))
         .route("/ui/frame", post(ui_frame).layer(axum::extract::DefaultBodyLimit::max(crate::uihub::FRAME_MAX + 64 * 1024)))
@@ -4239,6 +4249,54 @@ async fn ai_store_in_check(State(st): State<Shared>, Json(b): Json<StoreInB>) ->
     Ok(Json(domain::storein::check(&st.db, &b.card).await?))
 }
 
+#[derive(Deserialize)]
+struct TransferB {
+    card: domain::storein::TransferCard,
+    /// the user agreed to a compartment holding another variant
+    #[serde(default)]
+    confirm_occupied: bool,
+}
+
+/// Runs a transfer card of the AI chat (button „Umlagern“): one booking
+/// transaction as the logged-in user, journaled like `transfer_stock`.
+async fn ai_transfer(State(st): State<Shared>, User(a): User, Json(b): Json<TransferB>) -> R<domain::storein::Stored> {
+    Ok(Json(domain::storein::execute_transfer(&st.db, &a, &b.card, b.confirm_occupied).await?))
+}
+
+/// The transfer card again after the user edited it; reads only.
+async fn ai_transfer_check(State(st): State<Shared>, Json(b): Json<TransferB>) -> R<domain::storein::TransferView> {
+    Ok(Json(domain::storein::check_transfer(&st.db, &b.card).await?))
+}
+
+/// The conversations of the camera chat of this user (newest first; `aichat::store`).
+async fn ai_conversations(State(st): State<Shared>, access: Access) -> R<Vec<crate::aichat::store::Summary>> {
+    Ok(Json(st.chats.summaries(&st, &crate::aichat::store::owner(&access)).await?))
+}
+
+/// „Neues Gespräch“ (the newest one when it is still empty).
+async fn ai_conversation_new(State(st): State<Shared>, access: Access) -> R<crate::aichat::store::Summary> {
+    Ok(Json(st.chats.create(&st, &crate::aichat::store::owner(&access)).await?))
+}
+
+async fn ai_conversation(State(st): State<Shared>, access: Access, Path(id): Path<i64>) -> R<crate::aichat::store::Conversation> {
+    Ok(Json(st.chats.load(&st, &crate::aichat::store::owner(&access), id).await?))
+}
+
+#[derive(Deserialize)]
+struct ConversationB {
+    messages: Vec<J>,
+}
+
+/// Stores the messages of a conversation (all of them; pictures are left out).
+async fn ai_conversation_save(State(st): State<Shared>, access: Access, Path(id): Path<i64>, Json(b): Json<ConversationB>) -> R<crate::aichat::store::Summary> {
+    Ok(Json(st.chats.save(&st, &crate::aichat::store::owner(&access), id, &b.messages).await?))
+}
+
+async fn ai_conversation_delete(State(st): State<Shared>, access: Access, Path(id): Path<i64>) -> R<J> {
+    st.chats.delete(&st, &crate::aichat::store::owner(&access), id).await?;
+    Ok(ok())
+}
+
 /// The print of a camera picture, read by the OCR model (button in the chat window).
 async fn ai_ocr(State(st): State<Shared>, Json(b): Json<crate::aichat::OcrReq>) -> R<crate::aichat::OcrReply> {
     Ok(Json(crate::aichat::ocr(&st, b).await?))
@@ -5899,6 +5957,7 @@ mod scan_tests {
             elager_ini: std::path::PathBuf::from("/nonexistent/ElageR.ini"),
             settings_locked: None,
             ui: Default::default(),
+            chats: Default::default(),
             auth: Default::default(),
         });
         let m = rxing::MultiFormatWriter.encode(&format!("EL-K{k}"), &rxing::BarcodeFormat::QR_CODE, 240, 240).unwrap();
@@ -6002,6 +6061,7 @@ mod stock_place_tests {
             elager_ini: std::path::PathBuf::from("/nonexistent/ElageR.ini"),
             settings_locked: None,
             ui: Default::default(),
+            chats: Default::default(),
             auth: Default::default(),
         });
         let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -6071,6 +6131,7 @@ mod compartment_name_tests {
             elager_ini: std::path::PathBuf::from("/nonexistent/ElageR.ini"),
             settings_locked: None,
             ui: Default::default(),
+            chats: Default::default(),
             auth: Default::default(),
         });
         let user = || User(Actor::new("tester"));
@@ -6117,6 +6178,7 @@ mod box_offer_tests {
             elager_ini: std::path::PathBuf::from("/nonexistent/ElageR.ini"),
             settings_locked: None,
             ui: Default::default(),
+            chats: Default::default(),
             auth: Default::default(),
         });
         let _ = router(st.clone());
@@ -6570,7 +6632,9 @@ fn settings_proxy_allowed(id: &str, b: &crate::settings::Save) -> bool {
     id == "elager"
         && b.changes.iter().all(|c| {
             let s = c.section.trim();
-            s.eq_ignore_ascii_case("KI") || crate::settings::ki_endpoint_name(s).is_some() || SETTINGS_SHOPS.iter().any(|x| x.eq_ignore_ascii_case(s))
+            // where the chat history lies is root's choice (a file the service writes)
+            let chat_file = s.eq_ignore_ascii_case("KI") && c.key.trim().eq_ignore_ascii_case(crate::aichat::store::KEY_FILE);
+            !chat_file && (s.eq_ignore_ascii_case("KI") || crate::settings::ki_endpoint_name(s).is_some() || SETTINGS_SHOPS.iter().any(|x| x.eq_ignore_ascii_case(s)))
         })
 }
 
@@ -6754,6 +6818,7 @@ mod login_tests {
             elager_ini: std::path::PathBuf::from("/nonexistent/ElageR.ini"),
             settings_locked: None,
             ui: Default::default(),
+            chats: Default::default(),
             auth: Arc::new(crate::auth::Auth::new(true, false)),
         })
     }
@@ -7672,6 +7737,11 @@ mod login_tests {
             assert!(!settings_proxy_allowed("elager", &save(no)), "{no}");
         }
         assert!(!settings_proxy_allowed("elela", &save("KI")), "EleLa.ini never");
+        // the place of the chat history file stays root's; its retention may be set
+        let key = |k: &str| crate::settings::Save { fingerprint: String::new(), changes: vec![crate::settings::Change { section: "KI".into(), key: k.into(), value: Some("/var/lib/elager/docs/x.sqlite".into()) }], renames: vec![] };
+        assert!(!settings_proxy_allowed("elager", &key("ChatDatei")));
+        assert!(!settings_proxy_allowed("elager", &key(" chatdatei")));
+        assert!(settings_proxy_allowed("elager", &key("ChatTage")));
     }
 
     /// `einstellungen` without `benutzer`: a printer set up can be edited (the form sends
@@ -8014,6 +8084,12 @@ mod login_tests {
         assert_eq!(route_right(&Method::POST, "/ai/models"), Some(crate::auth::Right::Benutzer), "the server reaches a chosen address");
         assert_eq!(route_right(&Method::POST, "/ai/store-in"), Some(crate::auth::Right::Bestand), "the store-in card books stock");
         assert_eq!(route_right(&Method::POST, "/ai/store-in/check"), None, "checking a card only reads");
+        assert_eq!(route_right(&Method::POST, "/ai/transfer"), Some(crate::auth::Right::Bestand), "the transfer card books stock");
+        assert_eq!(route_right(&Method::POST, "/ai/transfer/check"), None);
+        for m in [Method::POST, Method::PUT, Method::DELETE] {
+            assert_eq!(route_right(&m, "/ai/conversations/7"), None, "the own chat history: no right needed");
+        }
+        assert_eq!(route_right(&Method::POST, "/ai/conversations"), None);
         assert_eq!(route_right(&Method::POST, "/printers/status"), Some(crate::auth::Right::Einstellungen), "a free address: benutzer, in the handler");
         assert_eq!(route_right(&Method::GET, "/printers/discover"), Some(crate::auth::Right::Benutzer));
         assert_eq!(route_right(&Method::POST, "/board3d/refresh"), Some(crate::auth::Right::Projekte), "a 3D export keeps kicad-cli busy");
@@ -8287,6 +8363,7 @@ mod project_photo_tests {
             elager_ini: std::path::PathBuf::from("/nonexistent/ElageR.ini"),
             settings_locked: None,
             ui: Default::default(),
+            chats: Default::default(),
             auth: Default::default(),
         });
         let _ = router(st.clone());

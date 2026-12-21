@@ -41,6 +41,7 @@ use crate::api::Shared;
 use crate::settings::ElagerIni;
 
 pub(crate) mod claude;
+pub mod store;
 
 /// Rounds of tool calls in one turn before the model must answer.
 const MAX_ROUNDS: usize = 8;
@@ -885,8 +886,8 @@ pub struct ChatReply {
     pub reply: String,
     /// The model asks the user something (answer in the next message).
     pub question: bool,
-    /// store-in cards the model proposed (`propose_store_in`); the user edits and runs them
-    pub cards: Vec<crate::domain::storein::CardView>,
+    /// cards the model proposed (`propose_store_in`, `propose_transfer`); the user edits and runs them
+    pub cards: Vec<crate::domain::storein::Proposal>,
     /// Tools used, for the user to follow: name and a short argument text.
     pub steps: Vec<J>,
     pub endpoint: String,
@@ -907,6 +908,9 @@ ElagERs eigene Codes: EL-V<Nr> Kanban-Karte einer Variante, EL-K<Nr> Kistenetike
 nimm ein passendes vorhandenes Bauteil bzw. eine vorhandene Variante, nur sonst ein neues (Typ aus list_types, Gehäuse aus list_packages). \
 Platz: passende Kiste (list_boxes, box_contents), freie Fächer mit free_compartments. Dann sofort propose_store_in aufrufen – mit sinnvollen Vorgaben, der Benutzer kann jedes Feld \
 in der Karte ändern und lagert per Knopf ein. Du schreibst und buchst nie selbst. \
+4. Umlagern: Hat die Variante schon Bestand an einem Lagerplatz (get_part zeigt die Plätze mit bauteilkiste_id und Menge) und soll das Bauteil nur an einen anderen Platz, \
+schlage mit propose_transfer eine Umlagerung von diesem Platz vor (from_place_id = bauteilkiste_id) – NIE ein zweites propose_store_in, das würde den Bestand verdoppeln. \
+propose_store_in nur für Stück, die noch nicht im Bestand gebucht sind. \
 Nutze alles, was der Benutzer schon gesagt hat (Pinzahl, Menge, Platz, Hersteller) und frage nie etwas erneut, das beantwortet ist. \
 Frage höchstens EINE kurze Frage mit ask_user und nur, wenn ein Pflichtfeld (Bauteil, Menge) wirklich unbekannt ist; sonst schlage die Karte vor. \
 Unklare Details (z. B. Rastermaß 0,5 oder 1,0 mm) schreibst du mit „unsicher“ in Variantenname oder Info, statt deshalb nachzufragen. \
@@ -919,13 +923,18 @@ fn own_tools() -> Vec<J> {
         json!({"type": "function", "function": {"name": "web_search", "description": "Web search (SearXNG): datasheets, SMD marking codes, manufacturer logos. Returns title, url and snippet of the best hits.", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}}),
         json!({"type": "function", "function": {"name": "ask_user", "description": "Ask the user a question and end your turn (e.g. better light, another angle, quantity, which candidate). The answer comes as the next message.", "parameters": {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]}}}),
         json!({"type": "function", "function": {"name": "free_compartments", "description": "Free compartments of a box (grid of the box without blocked, joined and occupied ones; split ones as 15v/15h). Empty list: the box has no grid, any compartment text is fine.", "parameters": {"type": "object", "properties": {"box_id": {"type": "integer"}}, "required": ["box_id"]}}}),
-        json!({"type": "function", "function": {"name": "propose_store_in", "description": "Propose to store a part (store-in card). The user sees the card in the chat, may edit every field and runs it with a button; nothing is written by this call. Part: part_id of an existing part, or part_name + type_id (+ part_info) for a new one. Variant: variant_id of an existing variant, or variant_name, package_id, manufacturer_id or manufacturer_name, article_no for a new one. Place: box_id and compartment (empty = the first free one). quantity in pieces. Search the inventory before proposing anything new. Returns the card as shown (names, free compartments, warnings such as an occupied compartment).", "parameters": {"type": "object", "properties": {
+        json!({"type": "function", "function": {"name": "propose_store_in", "description": "Propose to store a part (store-in card). The user sees the card in the chat, may edit every field and runs it with a button; nothing is written by this call. Part: part_id of an existing part, or part_name + type_id (+ part_info) for a new one. Variant: variant_id of an existing variant, or variant_name, package_id, manufacturer_id or manufacturer_name, article_no for a new one. Place: box_id and compartment (empty = the first free one). quantity in pieces. Search the inventory before proposing anything new. Only for pieces not booked yet: pieces that already have stock at a place are moved with propose_transfer, a store-in would count them twice. Returns the card as shown (names, free compartments, warnings such as an occupied compartment).", "parameters": {"type": "object", "properties": {
             "part_id": {"type": "integer"}, "part_name": {"type": "string"}, "type_id": {"type": "integer"}, "part_info": {"type": "string"},
             "variant_id": {"type": "integer"}, "variant_name": {"type": "string", "description": "e.g. \"24-polig RM 2,54 (Rastermaß unsicher)\""}, "package_id": {"type": "integer"},
             "manufacturer_id": {"type": "integer"}, "manufacturer_name": {"type": "string"}, "article_no": {"type": "string"},
             "box_id": {"type": "integer"}, "compartment": {"type": "string", "description": "compartment number like \"07\" or \"15v\""},
             "quantity": {"type": "number", "description": "pieces"}, "datasheet_url": {"type": "string"}, "reason": {"type": "string", "description": "short reason for the user"}
         }, "required": ["quantity"]}}}),
+        json!({"type": "function", "function": {"name": "propose_transfer", "description": "Propose to move pieces that are already in stock (transfer card, booked like transfer_stock: out at the source place, in at the target, both journaled). Use it instead of propose_store_in when the variant already has stock at a place and only its place changes. from_place_id: bauteilkiste_id of the source place (from get_part or box_contents). Target: box_id and compartment (empty = the variant's place in that box, else the first free one). quantity in pieces (empty = the whole stock of the source). The user sees the card, may edit it and runs it with a button; nothing is written by this call. Returns the card as shown (source, stock there, free compartments, warnings).", "parameters": {"type": "object", "properties": {
+            "from_place_id": {"type": "integer", "description": "bauteilkiste_id of the source place"},
+            "box_id": {"type": "integer"}, "compartment": {"type": "string", "description": "compartment number like \"07\" or \"15v\""},
+            "quantity": {"type": "number", "description": "pieces; empty = all at the source"}, "reason": {"type": "string", "description": "short reason for the user"}
+        }, "required": ["from_place_id", "box_id"]}}}),
     ]
 }
 
@@ -1406,7 +1415,7 @@ fn plain(e: TurnError) -> anyhow::Error {
 }
 
 /// Runs one tool call of the model (read-only tools, web search, a put-away proposal).
-async fn run_tool(st: &Shared, ini: &ElagerIni, name: &str, args: &J, cards: &mut Vec<crate::domain::storein::CardView>) -> Result<J> {
+async fn run_tool(st: &Shared, ini: &ElagerIni, name: &str, args: &J, cards: &mut Vec<crate::domain::storein::Proposal>) -> Result<J> {
     match name {
         "web_search" => web_search(ini, args.get("query").and_then(J::as_str).unwrap_or("")).await,
         "free_compartments" => {
@@ -1417,7 +1426,14 @@ async fn run_tool(st: &Shared, ini: &ElagerIni, name: &str, args: &J, cards: &mu
             let card: crate::domain::storein::Card = serde_json::from_value(args.clone()).map_err(|e| anyhow!("Karte nicht lesbar: {e}"))?;
             let view = crate::domain::storein::check(&st.db, &card).await?;
             let v = json!({"ok": true, "shown_to_user": &view, "next": "Der Benutzer prüft die Karte und lagert per Knopf ein; nicht noch einmal fragen."});
-            cards.push(view);
+            cards.push(crate::domain::storein::Proposal::StoreIn(view));
+            Ok(v)
+        }
+        "propose_transfer" => {
+            let card: crate::domain::storein::TransferCard = serde_json::from_value(args.clone()).map_err(|e| anyhow!("Karte nicht lesbar: {e}"))?;
+            let view = crate::domain::storein::check_transfer(&st.db, &card).await?;
+            let v = json!({"ok": true, "shown_to_user": &view, "next": "Der Benutzer prüft die Umlagerung und führt sie per Knopf aus; nicht noch einmal fragen."});
+            cards.push(crate::domain::storein::Proposal::Transfer(view));
             Ok(v)
         }
         // a datasheet in pieces that fit the cut tool result (a cut JSON loses the hint for the next pages)
@@ -1868,6 +1884,7 @@ mod tests {
             elager_ini: f,
             settings_locked: None,
             ui: Default::default(),
+            chats: Default::default(),
             auth: Default::default(),
         })
     }

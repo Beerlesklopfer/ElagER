@@ -22,6 +22,8 @@
 #  - no move of an old configuration from /var/lib/elager (only earlier .deb
 #    packages put it there)
 #  - dependencies come from rpmbuild's automatic ELF scan (glibc symbols)
+#  - rpm has no purge: the chat history /var/cache/elager/chat.sqlite stays
+#    on removal like /var/lib/elager (the .deb removes it on purge only)
 
 set -euo pipefail
 
@@ -149,6 +151,11 @@ if getent passwd elager >/dev/null 2>&1; then
     [ -e /var/backups/elager ] || install -d -m 0755 -o root -g root /var/backups/elager
     if [ -d /var/backups/elager ] && [ ! -L /var/backups/elager/ini ]; then
         install -d -m 0700 -o elager -g elager /var/backups/elager/ini
+    fi
+    # chat history of the AI chat (own SQLite file, [KI] ChatDatei): outside the
+    # document root, for the service user only (the unit also has CacheDirectory=elager)
+    if [ ! -L /var/cache/elager ]; then
+        install -d -m 0700 -o elager -g elager /var/cache/elager
     fi
 fi
 # personal mailboxes (v45): users set their mailbox password themselves, the

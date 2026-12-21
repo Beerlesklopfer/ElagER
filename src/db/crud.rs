@@ -50,6 +50,12 @@ pub async fn insert(tx: &mut Tx, table: &str, data: &Data) -> Result<i64> {
 /// [`insert`] taking the data: large values (BLOBs) are moved into the
 /// statement instead of being copied.
 pub async fn insert_owned(tx: &mut Tx, table: &str, data: Data) -> Result<i64> {
+    let id = insert_row(tx, table, data).await?;
+    tx.note_change(table, Some(id));
+    Ok(id)
+}
+
+async fn insert_row(tx: &mut Tx, table: &str, data: Data) -> Result<i64> {
     check_ident(table)?;
     let ti = tx
         .schema
@@ -137,7 +143,7 @@ pub async fn insert_owned(tx: &mut Tx, table: &str, data: Data) -> Result<i64> {
             .and_then(|(_, v)| v.as_i64())
             .ok_or_else(|| anyhow!("Keine ID von INSERT erhalten"));
     }
-    let r = tx.execute_owned(&sql, vals).await?;
+    let r = tx.execute_quiet(&sql, vals).await?;
     if let Some(id) = explicit_id {
         return Ok(id);
     }
@@ -191,10 +197,11 @@ pub async fn update(tx: &mut Tx, table: &str, id: i64, data: &Data) -> Result<u6
     }
     vals.push(Value::Int(id));
     let sql = format!("UPDATE {} SET {} WHERE ID = ?", ti.name, sets.join(", "));
-    let r = tx.execute(&sql, &vals).await?;
+    let r = tx.execute_quiet(&sql, vals).await?;
     if r.rows_affected == 0 {
         bail!("{table} #{id} nicht gefunden");
     }
+    tx.note_change(table, Some(id));
     Ok(r.rows_affected)
 }
 
@@ -233,9 +240,10 @@ pub async fn delete(tx: &mut Tx, table: &str, id: i64) -> Result<u64> {
     if !tx.schema.has_table(table) {
         bail!("Tabelle {table} existiert nicht");
     }
-    let r = tx
-        .execute(&format!("DELETE FROM {table} WHERE ID = ?"), &[Value::Int(id)])
-        .await?;
+    let r = tx.execute_quiet(&format!("DELETE FROM {table} WHERE ID = ?"), vec![Value::Int(id)]).await?;
+    if r.rows_affected > 0 {
+        tx.note_change(table, Some(id));
+    }
     Ok(r.rows_affected)
 }
 

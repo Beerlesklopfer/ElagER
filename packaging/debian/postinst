@@ -26,6 +26,13 @@ if [ "$1" = configure ]; then
             echo "ElagER-Server: /var/backups/elager/ini für den Dienstbenutzer nicht erreichbar (Rechte von /var/backups/elager prüfen) –"
             echo "Einstellungen in /etc/elager/elager.ini speichert der Dienst dann nicht."
         fi
+        # chat history of the AI chat in the camera window (own SQLite file
+        # chat.sqlite, [KI] ChatDatei): outside the document root
+        # /var/lib/elager, for the service user only. The unit also names it
+        # (CacheDirectory=elager) and may write it (ReadWritePaths).
+        if [ ! -L /var/cache/elager ]; then
+            install -d -m 0700 -o elager -g elager /var/cache/elager
+        fi
     fi
     # move from the place of earlier packages (/var/lib/elager/ElageR.ini and
     # EleLa.ini): before try-restart below, which starts with the new path

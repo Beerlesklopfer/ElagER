@@ -8,9 +8,10 @@ import { session } from './session.svelte.js';
 import { toast } from './toast.svelte.js';
 import { t } from './i18n.svelte.js';
 import { selectedFields } from './camerasel.js';
+import { applyChanges } from './changes.js';
 import { camera, streamFrame, cameraNames, selectedCameraInfo, takePictures, held, heldPictures, holdPictures, keepPictures, releasePictures, isHolding } from './camera.svelte.js';
 
-export const remote = $state({ connected: false, clientId: null, error: '', active: false, camera: false });
+export const remote = $state({ connected: false, clientId: null, error: '', active: false, camera: false, live: false });
 /** the last request to the AI from this tab: {id, state: queued|taken|expired|error, error} */
 export const askState = $state({ id: null, state: '', error: '' });
 /**
@@ -25,6 +26,8 @@ export const remoteSearch = $state({ text: '', n: 0 });
 
 let ws = null;
 let stopped = true;
+// remote control switched off: the tab only hears what changed (live refresh)
+let passive = false;
 let retry = 1000;
 let timer;
 let activeTimer;
@@ -45,7 +48,7 @@ function where() {
 }
 
 function send(m) {
-  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+  if (!passive && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
 }
 
 /** Tells the server where this tab is (page change, focus, visibility). */
@@ -57,16 +60,25 @@ function connect() {
   if (stopped) return;
   const sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ui/ws`);
   ws = sock;
-  sock.onopen = () => sock.send(JSON.stringify({ type: 'hello', token: session.token || '', user: session.user || '', state: where() }));
+  sock.onopen = () => sock.send(JSON.stringify(passive ? { type: 'hello', passive: true, token: session.token || '' } : { type: 'hello', token: session.token || '', user: session.user || '', state: where() }));
   sock.onmessage = (e) => {
     let m;
     try { m = JSON.parse(e.data); } catch { return; }
-    if (m.type === 'welcome') { Object.assign(remote, { connected: true, clientId: m.client_id, error: '' }); retry = 1000; }
+    if (m.type === 'welcome') {
+      // a passive tab is not under remote control: only live refresh
+      if (m.passive) Object.assign(remote, { connected: false, clientId: null, error: '', live: true });
+      else Object.assign(remote, { connected: true, clientId: m.client_id, error: '', live: true });
+      retry = 1000;
+    }
+    else if (m.type === 'changed') applyChanges(m);
     else if (m.type === 'error') {
-      remote.error = m.error;
+      // the remote control's own state; a passive tab only loses its live refresh
+      if (!passive) remote.error = m.error;
       // wrong token / not allowed in the network: only new settings help; anything else may retry
       if (m.code === 'token' || m.code === 'network') stopped = true;
     }
+    // a passive tab takes no commands
+    else if (passive) return;
     else if (m.type === 'cmd') run(m);
     else if (m.type === 'stream') streamControl(m);
     else if (m.type === 'chat_history') chat.entries = Array.isArray(m.entries) ? m.entries : [];
@@ -85,6 +97,7 @@ function connect() {
     // a new connection is a new tab for the server: it asks again if somebody watches
     stopStreams();
     remote.connected = false;
+    remote.live = false;
     // the server forgets the requests of a closed connection
     if (askState.state === 'sending' || askState.state === 'queued') setAsk('lost');
     if (!stopped) {
@@ -276,8 +289,14 @@ export function clearChat() {
   send({ type: 'chat_clear' });
 }
 
-export function startRemote() {
-  if (!stopped && ws) return;
+/**
+ * Connects this tab. `asPassive`: the remote control is switched off – the AI cannot steer
+ * the tab, it only hears what changed (live refresh of the views).
+ */
+export function startRemote(asPassive = false) {
+  if (!stopped && ws && passive === asPassive) return;
+  if (ws) stopRemote();
+  passive = asPassive;
   stopped = false;
   remote.error = '';
   retry = 1000;
@@ -291,5 +310,6 @@ export function stopRemote() {
   const s = ws;
   ws = null;
   remote.connected = false;
+  remote.live = false;
   s?.close();
 }

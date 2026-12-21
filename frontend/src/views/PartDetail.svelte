@@ -27,6 +27,8 @@
   import LabelPrint from '../components/LabelPrint.svelte';
   import Datasheets from '../components/Datasheets.svelte';
   import { rowEdits, norm } from '../lib/rowedits.svelte.js';
+  import { watchChanges } from '../lib/changes.js';
+  import StaleHint from '../components/StaleHint.svelte';
 
   let { id, onchange, onclose = null } = $props();
   let d = $state(null);
@@ -79,9 +81,19 @@
       // a late answer for the part shown before must not land in this one (a save would write it here)
       if (want !== id) return;
       dFor = want; d = r;
+      stale = false;
     } catch (e) { if (want === id) fail(e); }
   }
   $effect(() => { load(); });
+  // live refresh: this part, its variants, stock or orders changed elsewhere. With unsaved
+  // edits only a hint (the reload keeps them, but the user decides when).
+  let stale = $state(false);
+  $effect(() => watchChanges(['part', 'variant', 'stock', 'order'], (b) => {
+    const other = !b.all && b.changes.every((c) => c.table === 'bauteil' && c.id != null && c.id !== id);
+    if (other) return;
+    if (dirty) stale = true;
+    else load();
+  }));
 
   // the part's own fields are edited right in the popup; Save/Discard appear once changed
   // same list as the server (files::UPLOAD_EXTS)
@@ -473,6 +485,7 @@
         <button class="btn primary" type="submit" form={`${uid}-form`} disabled={saving || !form.bezeichnung}>{t('common.save')}</button>
         <button class="btn" type="button" onclick={discard}>{t('common.discard')}</button>
       {/if}
+      <StaleHint {stale} onreload={load} />
       <span class="grow"></span>
       <button class="btn quiet" onclick={mergePart} disabled={!d.varianten.length} title={t('move.title_part')}>{t('move.action_part')}</button>
       <button class="btn quiet danger" onclick={deletePart}>{t('common.delete')}</button>

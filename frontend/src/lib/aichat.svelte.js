@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The AI chat of the camera window: the conversation stays in this tab (closing the
-// window keeps it, "new conversation" clears it); ElagER asks the model on the server.
+// The AI chat of the camera window; ElagER asks the model on the server. The conversation
+// is kept on the server too (own file, per user, without pictures: /api/ai/conversations),
+// so a reload (F5) or another workstation shows it again; "new conversation" starts the
+// next one, older ones can be opened again.
 import { api } from './api.js';
 import { t } from './i18n.svelte.js';
 import { validChoice } from './aichoice.js';
-import { storedLine } from './storein.js';
+import { storedLine, transferredLine } from './storein.js';
 
 export const chat = $state({
   /** [{role: 'user'|'assistant', content, pics: [objectURL], steps, cards, question, error, note}] */
@@ -25,7 +27,85 @@ export const chat = $state({
   /** text put into the input from outside (code reading: "ask the AI"), taken by the chat */
   draft: '',
   draftN: 0,
+  /** the conversation on the server (null: none yet, made with the first message) */
+  conversationId: null,
+  /** the user's conversations on the server, newest first: [{id, title, created, updated, messages}] */
+  conversations: [],
+  /** the history was looked up once (on the first opening of the chat in this tab) */
+  restored: false,
+  /** the history could not be kept (shown small; the chat itself goes on) */
+  historyError: '',
 });
+
+// ---- chat history on the server ------------------------------------------------------
+
+/** A message as the server keeps it: no pictures, only how many went along. */
+export function storedMessage(m) {
+  const out = { role: m.role, content: m.content ?? '' };
+  for (const k of ['steps', 'cards', 'question', 'model', 'endpoint', 'notice', 'error', 'note', 'about']) if (m[k] != null && m[k] !== false) out[k] = m[k];
+  const n = m.pics?.length || m.pictures || 0;
+  if (n) out.pictures = n;
+  if (out.cards) out.cards = out.cards.map((c) => ({ ...c }));
+  return out;
+}
+
+/** A message from the server as the chat column shows it (pictures are not kept). */
+function shownMessage(m) {
+  return { ...m, pics: [], cards: (m.cards ?? []).map((c) => ({ ...c, state: c.state ?? '' })) };
+}
+
+export async function listConversations() {
+  try { chat.conversations = await api.get('/ai/conversations'); } catch (e) { chat.historyError = e.message || String(e); }
+}
+
+/** Shows the newest conversation again (first opening in this tab, e.g. after F5). */
+export async function restoreChat() {
+  if (chat.restored) return;
+  chat.restored = true;
+  await listConversations();
+  // a conversation going on in this tab stays
+  if (chat.messages.length || chat.busy) return;
+  const last = chat.conversations[0];
+  if (last?.messages) await openConversation(last.id);
+  else if (last) chat.conversationId = last.id;
+}
+
+/** Opens an older conversation (instead of the one shown). */
+export async function openConversation(id) {
+  if (chat.busy) return;
+  try {
+    const c = await api.get(`/ai/conversations/${id}`);
+    for (const m of chat.messages) for (const u of m.pics ?? []) URL.revokeObjectURL(u);
+    chat.messages = (c.messages ?? []).map(shownMessage);
+    chat.conversationId = c.id;
+    lastImages = [];
+    chat.historyError = '';
+  } catch (e) { chat.historyError = e.message || String(e); }
+}
+
+// saves one after the other (a later save never overtakes an earlier one)
+let saving = Promise.resolve();
+/** Keeps the shown conversation on the server (all messages, no pictures). */
+export function persist() {
+  const messages = chat.messages.map(storedMessage);
+  saving = saving.then(async () => {
+    try {
+      if (chat.conversationId == null) {
+        if (!messages.length) return;
+        chat.conversationId = (await api.post('/ai/conversations')).id;
+      }
+      const s = await api.put(`/ai/conversations/${chat.conversationId}`, { messages });
+      const i = chat.conversations.findIndex((c) => c.id === s.id);
+      chat.conversations = [s, ...chat.conversations.filter((_, k) => k !== i)];
+      chat.historyError = '';
+    } catch (e) {
+      // the conversation went meanwhile (other tab, purged): start a new one next time
+      if (e.status === 404) chat.conversationId = null;
+      chat.historyError = e.message || String(e);
+    }
+  });
+  return saving;
+}
 
 /** Puts `text` into the chat's input (the user still sends it). */
 export function prefill(text) {
@@ -97,11 +177,19 @@ async function codesOf(blob) {
   } catch { return null; }
 }
 
-export function resetChat() {
+/** "Neues Gespräch": the shown one stays on the server (listed), a new one begins. */
+export async function resetChat() {
   if (chat.busy) return;
   for (const m of chat.messages) for (const u of m.pics ?? []) URL.revokeObjectURL(u);
   chat.messages = [];
   lastImages = [];
+  chat.conversationId = null;
+  await saving;
+  try {
+    const s = await api.post('/ai/conversations');
+    chat.conversationId = s.id;
+    if (!chat.conversations.some((c) => c.id === s.id)) chat.conversations = [s, ...chat.conversations];
+  } catch (e) { chat.historyError = e.message || String(e); }
 }
 
 const toDataUrl = (blob) => new Promise((ok, bad) => {
@@ -178,6 +266,7 @@ async function turn(text, blobs, shown) {
   } catch (e) {
     chat.messages.push({ role: 'assistant', content: e.message, error: true, about: last });
   }
+  persist();
 }
 
 /**
@@ -186,4 +275,11 @@ async function turn(text, blobs, shown) {
  */
 export function noteStored(stored) {
   chat.messages.push({ role: 'user', content: storedLine(stored), note: true });
+  persist();
+}
+
+/** A transfer card was executed: "Umgelagert: …" for the model, like noteStored. */
+export function noteTransferred(stored) {
+  chat.messages.push({ role: 'user', content: transferredLine(stored), note: true });
+  persist();
 }
