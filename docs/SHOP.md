@@ -18,7 +18,9 @@ ElagER, so als wäre es dort von Hand erfasst worden.
 | Shop als Weiterführung von Projekten und Buchhaltung in ElagER, kein fremdes Shopsystem mit eigener Warenwirtschaft | (Nutzer, 21.12.2026) |
 | ElagER bleibt die Quelle der Wahrheit (Artikel, Preise, Bestand, Belege, Buchungen) | Vorschlag, offen |
 | ElagER selbst ist **nicht** aus dem Internet erreichbar; ein eigener Dienst `elager-shop` auf dem vServer ist die einzige öffentliche Stelle | Vorschlag, offen |
+| `elager-shop` als **eigenes Repository**, nicht als Crate im ElagER-Workspace | (Nutzer, 21.12.2026) |
 | `elager-shop` in Rust (Axum, SQLx/SQLite), wie ElagER | Vorschlag, offen |
+| Rechnung erst **beim Versand**; die Zahlung davor ist eine erhaltene Anzahlung | (Nutzer, 21.12.2026) |
 | Shopseiten statisch (Zola), Warenkorb und Checkout im `elager-shop` | Vorschlag, offen |
 | Zahlung nur über einen Zahlungsanbieter; keine Kartendaten auf eigenen Servern | Vorschlag, offen |
 | Shop-Schnittstelle in ElagER gehört zur Ausbaustufe **ERP** (Feature `erp`, `docs/AUSBAUSTUFEN.md`) | Vorschlag, offen |
@@ -62,10 +64,15 @@ nicht verwenden.
    umgesetzt (`domain::delivery` ist der Wareneingang). Die Lagerbuchung
    gehört laut Entscheidung vom 15.12.2026 zum Lieferschein; bis R2 bucht ein
    Shopverkauf kein Lager, nur die AB reserviert.
-5. **Zahlungskonto für Stripe/Mollie.** Das Journal kennt `bank`, `kasse` und
+5. **Erhaltene Anzahlungen.** Weil die Rechnung erst beim Versand kommt
+   (Nutzer, 21.12.2026), muss die Zahlung des Kunden vorher als erhaltene
+   Anzahlung auf die AB gebucht und in der Rechnung verrechnet werden. Das
+   ist der offene Punkt **Anzahlungsrechnung** in `PLAN.md` (§ 14 Abs. 5
+   UStG, Buchung über erhaltene Anzahlungen); der Shop setzt ihn voraus.
+6. **Zahlungskonto für Stripe/Mollie.** Das Journal kennt `bank`, `kasse` und
    `paypal`. Ein Zahlungsanbieter mit Sammelauszahlung braucht ein eigenes
    Verrechnungskonto (wie PayPal) samt Import seiner Abrechnung.
-6. **Idempotenz.** Webhooks kommen mehrfach. Anlegen von AB und Rechnung
+7. **Idempotenz.** Webhooks kommen mehrfach. Anlegen von AB und Rechnung
    braucht einen Schlüssel (Shop-Bestellnummer), damit eine Bestellung nie
    doppelt angelegt wird.
 
@@ -104,22 +111,27 @@ Internet ── vServer ──────────────────�
    Schritte aus; ein abgebrochener Checkout legt in ElagER nichts an.
 3. **Kunde**: Adresse über E-Mail suchen, sonst anlegen (`adr`, `Kunde` = 1).
 4. **AB**: Entwurf mit den Positionen (Gerät, Bauteil, Versand als Freitext),
-   `Kunde_Bestellnr` = Shop-Bestellnummer, bestätigen (reserviert Material),
-   PDF als Bestellbestätigung an den Kunden.
-5. **Rechnung** aus der AB, ausstellen, Zahlung auf das Zahlungskonto des
-   Anbieters buchen (Gebühr auf `nebenkosten_geldverkehr`), versenden.
+   `Kunde_Bestellnr` = Shop-Bestellnummer, Anzahlung = 100 % des
+   Bruttobetrags, bestätigen (reserviert Material), PDF als
+   Bestellbestätigung an den Kunden.
+5. **Zahlung** als erhaltene Anzahlung auf die AB buchen, auf das
+   Zahlungskonto des Anbieters (Gebühr auf `nebenkosten_geldverkehr`).
+   Bei Regelbesteuerung entsteht die Umsatzsteuer schon mit der Zahlung
+   (§ 13 Abs. 1 Nr. 1 Buchst. a Satz 4 UStG); dann eine Anzahlungsrechnung
+   nach § 14 Abs. 5 UStG. Als Kleinunternehmer entfällt die Steuer, die
+   Buchung bleibt.
 6. **Versand** (ab R2): Lieferschein aus der AB, Ausliefern bucht den
-   Lagerabgang und löst die Reservierung auf. Sendungsnummer zurück an den
-   Shop für die Versandmail.
+   Lagerabgang und löst die Reservierung auf. Danach **Rechnung** aus AB
+   und Lieferschein (Leistungsdatum = Lieferdatum), die Anzahlung
+   verrechnet, Restbetrag 0, ausstellen, versenden. Sendungsnummer zurück
+   an den Shop für die Versandmail.
 7. **Widerruf/Retoure**: Rechnungsstorno bzw. Erstattung in ElagER,
    Rücklieferschein (R2), Erstattung beim Zahlungsanbieter.
 
-Offen ist, ob Schritt 5 sofort nach der Zahlung oder erst beim Versand
-läuft (Leistungsdatum = Lieferdatum). Vorschlag: Rechnung beim Versand,
-bis dahin ist die Zahlung eine erhaltene Anzahlung. Das braucht eine
-Buchung „erhaltene Anzahlungen“, die es noch nicht gibt; die Alternative
-(Rechnung sofort, Leistungsdatum = voraussichtliches Versanddatum) kommt
-ohne sie aus. Mit der Steuerberatung abstimmen.
+Die Rechnung kommt erst beim Versand (Nutzer, 21.12.2026). Bis dahin
+steht die Zahlung als erhaltene Anzahlung auf der AB; die Buchungssätze
+(SKR03/SKR04, Ist-Versteuerung, EÜR) mit der Steuerberatung abstimmen und
+in `docs/BUCHHALTUNG.md` festhalten.
 
 ## Änderungen in ElagER
 
@@ -148,9 +160,9 @@ ist neu: bisher darf jede Rolle alles lesen. Vorschlag: eine Rolle, die nur
 | --- | --- |
 | `GET /api/shop/catalog` | freigegebene Artikel mit öffentlichen Feldern, Preis brutto/netto nach Besteuerung der Firma, Verfügbarkeit als Stufe, Bild-URLs |
 | `GET /api/shop/images/{id}` | Bild eines freigegebenen Artikels (verkleinert) |
-| `POST /api/shop/orders` | eine bezahlte Bestellung übernehmen: Kunde, AB, bestätigen, Rechnung nach Vorgabe, Zahlung; idempotent über `Shop_Nr`; alles oder nichts |
+| `POST /api/shop/orders` | eine bezahlte Bestellung übernehmen: Kunde, AB, bestätigen, Zahlung als erhaltene Anzahlung; idempotent über `Shop_Nr`; alles oder nichts |
 | `GET /api/shop/orders/{shop_nr}` | Stand: AB-Nummer, Rechnung, Versand, Sendungsnummer |
-| `POST /api/shop/orders/{shop_nr}/cancel` | Widerruf vor Versand: AB stornieren bzw. Rechnungsstorno und Erstattung |
+| `POST /api/shop/orders/{shop_nr}/cancel` | Widerruf vor Versand: AB stornieren, Anzahlung erstatten; nach Versand: Rechnungsstorno bzw. Gutschrift und Erstattung |
 
 Die Shop-Routen rufen die vorhandene Fachlogik (`domain::customer_ab`,
 `domain::invoice`) auf; keine zweite Buchungslogik.
@@ -163,7 +175,7 @@ Die Shop-Routen rufen die vorhandene Fachlogik (`domain::customer_ab`,
   `confirm`), `list_shop_orders`.
 - Texte in allen fünf Sprachen, Handbuch-Abschnitt „Onlineshop“.
 
-## `elager-shop` (eigenes Repository, Vorschlag)
+## `elager-shop` (eigenes Repository, Nutzer, 21.12.2026)
 
 - Axum, SQLx mit SQLite, Askama oder Zola-Templates; ein Binary, ein
   systemd-Dienst bzw. ein Container hinter Caddy.
@@ -171,7 +183,7 @@ Die Shop-Routen rufen die vorhandene Fachlogik (`domain::customer_ab`,
   Kundenkonto.
 - Zahlungsanbieter hinter einer kleinen Schnittstelle. Vorschlag für den
   Start: **PayPal**, weil ElagER Zahlungskonto und CSV-Import schon hat;
-  danach Mollie oder Stripe (braucht Lücke 5).
+  danach Mollie oder Stripe (braucht Lücke 6).
 - Rechtstexte (Impressum, Datenschutz, AGB, Widerruf, Versand) als Dateien,
   versorgt von einem Rechtstexte-Dienst.
 - Mails an den Kunden: Bestelleingang aus dem Shop; AB-PDF und Rechnung aus
@@ -184,14 +196,16 @@ Die Shop-Routen rufen die vorhandene Fachlogik (`domain::customer_ab`,
 | S0 | Recht `verkauf` ersetzt `einstellungen` für Angebot/AB/Rechnung/Zahlung | Tests: Rolle mit nur `verkauf` kann AB und Rechnung, aber weder Journal noch Bank noch Einstellungen |
 | S1 | Recht `shop` mit beschränktem Lesen; `elager_shopartikel`; `GET /api/shop/catalog`; Reiter „Shop“ (Freigabe, Texte) | Katalog enthält nie `EPreis`, Lieferanten, Lagerplätze oder Adressen (Test über alle Felder); Rolle `shop` bekommt auf jede andere Route 403; Tabellen auf SQLite, PostgreSQL, MariaDB |
 | S2 | `elager-shop` mit Katalog, Zola-Seiten, Warenkorb, Checkout ohne Zahlung (Testmodus) | Katalog-Job baut die Seiten aus der Demo-Datenbank |
-| S3 | `POST /api/shop/orders` (Kunde, AB, Rechnung, Zahlung) und Anbindung PayPal | doppelter Webhook legt nichts doppelt an; abgebrochene Zahlung legt nichts an; EÜR und Journal zeigen den Verkauf wie eine von Hand erfasste Rechnung |
-| S4 | Lieferschein (R2) und Versand aus dem Shop: Lagerabgang, Sendungsnummer | Bestand und `bauteilbewegung` nach Versand und Retoure exakt wie erwartet |
-| S5 | Zweiter Zahlungsanbieter (Mollie/Stripe) mit Verrechnungskonto und Abrechnungsimport | Auszahlung samt Gebühren gleicht die Einzelzahlungen auf den Cent aus |
+| S3 | Erhaltene Anzahlung auf die AB (Punkt „Anzahlungsrechnung“ in `PLAN.md`): Zahlung buchen, Anzahlungsrechnung bei Regelbesteuerung, Verrechnung in der Schlussrechnung, Erstattung | Journal und EÜR auf den Cent für Kleinunternehmer und Regelbesteuerung, Zahlung und Rechnung in verschiedenen Monaten; Buchungssätze von der Steuerberatung bestätigt |
+| S4 | `POST /api/shop/orders` (Kunde, AB, Zahlung als Anzahlung) und Anbindung PayPal | doppelter Webhook legt nichts doppelt an; abgebrochene Zahlung legt nichts an; Widerruf vor Versand storniert die AB und erstattet die Anzahlung |
+| S5 | Lieferschein (R2), Versand aus dem Shop: Lagerabgang, Rechnung mit verrechneter Anzahlung, Sendungsnummer | Bestand und `bauteilbewegung` nach Versand und Retoure exakt wie erwartet; Rechnung mit Restbetrag 0 und Leistungsdatum = Lieferdatum; EÜR und Journal wie bei einem von Hand erfassten Verkauf |
+| S6 | Zweiter Zahlungsanbieter (Mollie/Stripe) mit Verrechnungskonto und Abrechnungsimport | Auszahlung samt Gebühren gleicht die Einzelzahlungen auf den Cent aus |
 
 ## Offene Punkte
 
-1. Rechnung sofort nach Zahlung oder erst beim Versand (siehe Ablauf)?
-   Mit der Steuerberatung klären.
+1. ~~Rechnung sofort nach Zahlung oder erst beim Versand?~~ Erst beim
+   Versand (Nutzer, 21.12.2026). Offen bleiben die Buchungssätze der
+   erhaltenen Anzahlung (Steuerberatung).
 2. Ist `lemgo-makers.de` dieselbe Firma (`elager_firma`) wie die Werkstatt
    oder eine eigene? Davon hängen Nummernkreise, Besteuerung und Absender ab.
 3. Recht `shop` mit beschränktem Lesen: als neues Konzept im Rechtemodell
@@ -201,6 +215,7 @@ Die Shop-Routen rufen die vorhandene Fachlogik (`domain::customer_ab`,
 5. Versandkosten: Tabelle nach Versandklasse und Land im Shop oder in ElagER?
 6. Produktsicherheit (CE, WEEE, Verpackungsregister, GPSR-Angaben am Artikel):
    welche Felder braucht `elager_shopartikel` zusätzlich?
-7. Ist `elager-shop` Teil dieses Repositories (Crate im Workspace) oder ein
-   eigenes Repository? Vorschlag: eigenes, weil es öffentlich läuft und einen
-   anderen Lebenszyklus hat.
+7. ~~Ist `elager-shop` Teil dieses Repositories oder ein eigenes?~~ Eigenes
+   Repository (Nutzer, 21.12.2026): es läuft öffentlich und hat einen
+   anderen Lebenszyklus. Offen: Name und Lizenz (ElagER ist AGPL-3.0; ein
+   Dienst, der nur über die API spricht, ist kein abgeleitetes Werk).
