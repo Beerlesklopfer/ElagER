@@ -10,6 +10,7 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 - **`camera_snapshot` ohne `camera`** liefert jetzt nur das Bild der ausgewählten Kamera (Antwort mit `selected_camera`) statt aller Kameras – spart Tokens und vermeidet die falsche Kamera. Alle Kameras gibt es mit `camera: "all"` oder wenn der Tab keine Auswahl meldet (ältere Oberfläche). Ein Index wählt wie bisher eine Kamera.
 - **`camera_read_code`** nimmt ohne `camera` ebenfalls die ausgewählte Kamera; **`/api/camera/stream`** ohne `camera` zeigt die ausgewählte Kamera (fest für diesen Stream), sonst alle. Die Live-Seite `/camera` und die VS-Code-Erweiterung fragen „alle“ ausdrücklich an und verhalten sich wie bisher. `camera_hold` hält weiterhin alle Kameras fest.
 - Werkzeugbeschreibungen und Handbuch (KI und MCP → Kamera) angepasst; Tests für Server, Oberfläche (`camerasel.test.js`) und Erweiterung.
+- Review: Die Kamerawerkzeuge bleiben bei dem Tab, der die Auswahl gemeldet hat – der Index geht nicht an einen anderen Tab, der zwischendurch zuletzt benutzt wurde. `/api/camera/tabs` meldet `camera_selected` nur, wenn der Index zu den Kameras des Tabs passt.
 
 ### 2026-12-21 – Anlagenabgänge (`feat/anlagenabgang`)
 

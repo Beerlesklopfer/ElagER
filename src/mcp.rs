@@ -3660,7 +3660,7 @@ async fn ui_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> {
             if asked.as_deref().is_some_and(|u| !u.eq_ignore_ascii_case(&own)) {
                 return Err(domain::invalid(format!("Kamerabilder nur von eigenen Oberflächen ({own})")));
             }
-            let (index, selected) = resolve_camera(hub, target, &own, pick);
+            let (target, index, selected) = resolve_camera(hub, target, &own, pick);
             if let Some(i) = index {
                 args["camera"] = json!(i);
             }
@@ -3704,7 +3704,7 @@ async fn ui_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> {
             if asked.as_deref().is_some_and(|u| !u.eq_ignore_ascii_case(&own)) {
                 return Err(domain::invalid(format!("Kamerabilder nur von eigenen Oberflächen ({own})")));
             }
-            let (cam, selected) = resolve_camera(hub, target, &own, camera_arg(a)?);
+            let (target, cam, selected) = resolve_camera(hub, target, &own, camera_arg(a)?);
             let live = arg_b(a, "live") == Some(true);
             // the running live stream first: instant, and a snapshot would compete with it;
             // pictures the user froze for the question come first, unless live: true
@@ -3822,14 +3822,16 @@ fn camera_arg(a: &J) -> Result<CameraArg> {
     }
 }
 
-/// The camera index to ask for (None: all cameras) and whether it is the user's selection.
-fn resolve_camera(hub: &crate::uihub::UiHub, target: Option<u64>, user: &str, pick: CameraArg) -> (Option<u8>, bool) {
+/// The tab to ask (`target`, or for the user's selection the very tab that reported it, so
+/// its index is not sent to another tab used meanwhile), the camera index to ask for (None:
+/// all cameras) and whether it is the user's selection.
+fn resolve_camera(hub: &crate::uihub::UiHub, target: Option<u64>, user: &str, pick: CameraArg) -> (Option<u64>, Option<u8>, bool) {
     match pick {
-        CameraArg::All => (None, false),
-        CameraArg::One(i) => (Some(i), false),
+        CameraArg::All => (target, None, false),
+        CameraArg::One(i) => (target, Some(i), false),
         CameraArg::Selected => match hub.selected_camera(target, user) {
-            Some(i) => (Some(i), true),
-            None => (None, false),
+            Some((tab, i)) => (Some(tab), Some(i), true),
+            None => (target, None, false),
         },
     }
 }
@@ -4889,6 +4891,36 @@ mod tests {
         st.ui.update(tab, json!({"cameras": cams, "visible": true}));
         let (args, v) = asked(&st, &mut rx, tab, json!({})).await;
         assert!(args.get("camera").is_none() && v.get("selected_camera").is_none(), "{args} {v}");
+    }
+
+    /// The camera argument: "all", an index 0 … FRAMES_MAX - 1 (also as text), nothing; anything
+    /// else (negative, too large, other words, a boolean) is refused.
+    #[test]
+    fn camera_arg_values() {
+        let max = crate::uihub::FRAMES_MAX as i64;
+        assert_eq!(camera_arg(&json!({})).unwrap(), CameraArg::Selected);
+        assert_eq!(camera_arg(&json!({"camera": null})).unwrap(), CameraArg::Selected);
+        assert_eq!(camera_arg(&json!({"camera": " "})).unwrap(), CameraArg::Selected);
+        assert_eq!(camera_arg(&json!({"camera": " ALL "})).unwrap(), CameraArg::All);
+        assert_eq!(camera_arg(&json!({"camera": 0})).unwrap(), CameraArg::One(0));
+        assert_eq!(camera_arg(&json!({"camera": "1"})).unwrap(), CameraArg::One(1));
+        for bad in [json!(-1), json!(max), json!(300), json!("beide"), json!(true), json!([1])] {
+            assert!(camera_arg(&json!({"camera": bad})).is_err(), "{bad}");
+        }
+    }
+
+    /// The selection belongs to the tab that reported it: the camera tools keep to that tab
+    /// (not another one used meanwhile); without a selection the asked tab stays as it was.
+    #[test]
+    fn selected_camera_keeps_to_its_tab() {
+        let hub = std::sync::Arc::new(crate::uihub::UiHub::default());
+        let (a, _rx_a) = hub.register("tester", crate::uihub::clean(&json!({"cameras": ["USB Microscope", "HD video"], "camera_selected": 1, "visible": true}))).unwrap();
+        assert_eq!(resolve_camera(&hub, None, "tester", CameraArg::Selected), (Some(a), Some(1), true));
+        assert_eq!(resolve_camera(&hub, Some(a), "tester", CameraArg::Selected), (Some(a), Some(1), true));
+        assert_eq!(resolve_camera(&hub, None, "tester", CameraArg::All), (None, None, false));
+        assert_eq!(resolve_camera(&hub, None, "tester", CameraArg::One(0)), (None, Some(0), false));
+        // another user's tab: no selection, the tool's own checks answer
+        assert_eq!(resolve_camera(&hub, Some(a), "bert", CameraArg::Selected), (Some(a), None, false));
     }
 
     /// A plain grey JPEG (64 × 48, no code in it).

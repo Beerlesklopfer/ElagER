@@ -531,12 +531,13 @@ impl UiHub {
 
     /// The camera `user` picked as the main picture in the camera window of the tab a
     /// snapshot would use (`target`, by default the most recently used own tab with a
-    /// camera on): its index in the tab's `cameras`. None: no such tab, or it did not
-    /// report a selection (an older tab) or one that is not among its cameras.
-    pub fn selected_camera(&self, target: Option<u64>, user: &str) -> Option<u8> {
+    /// camera on): that tab's id and the index in its `cameras`. The caller keeps to this
+    /// tab, so the index is not applied to another one used meanwhile. None: no such tab,
+    /// or it did not report a selection (an older tab) or one that is not among its cameras.
+    pub fn selected_camera(&self, target: Option<u64>, user: &str) -> Option<(u64, u8)> {
         let g = self.lock();
         let client = pick(&g, target, Some(user), true).ok()?;
-        g.clients.get(&client).and_then(|c| selected_of(&c.state))
+        g.clients.get(&client).and_then(|c| selected_of(&c.state)).map(|i| (client, i))
     }
 
     /// Whether `user`'s camera tab (`target`, by default the one a snapshot would use) has
@@ -676,7 +677,7 @@ impl UiHub {
             .map(|c| {
                 let id = c["client_id"].as_u64().unwrap_or(0);
                 let viewers: usize = g.streams.iter().filter(|((cl, _), _)| *cl == id).map(|(_, s)| s.viewers).sum();
-                json!({"client_id": id, "user": c["user"], "cameras": c["state"]["cameras"], "camera_selected": c["state"]["camera_selected"], "visible": c["state"]["visible"].as_bool().unwrap_or(false), "viewers": viewers})
+                json!({"client_id": id, "user": c["user"], "cameras": c["state"]["cameras"], "camera_selected": selected_of(&c["state"]), "visible": c["state"]["visible"].as_bool().unwrap_or(false), "viewers": viewers})
             })
             .collect()
     }
@@ -1487,8 +1488,8 @@ mod tests {
         let state = clean(&json!({"cameras": ["USB Microscope", "HD video"], "camera_selected": 1, "camera_selected_name": format!("HD video{}", "x".repeat(100)), "visible": true}));
         assert_eq!((state["camera_selected"].as_u64(), state["camera_selected_name"].as_str().map(|n| n.chars().count())), (Some(1), Some(60)));
         let (tab, mut rx) = hub.register("anna", state).unwrap();
-        assert_eq!(hub.selected_camera(None, "anna"), Some(1));
-        assert_eq!(hub.selected_camera(Some(tab), "anna"), Some(1));
+        assert_eq!(hub.selected_camera(None, "anna"), Some((tab, 1)));
+        assert_eq!(hub.selected_camera(Some(tab), "anna"), Some((tab, 1)));
         assert_eq!(hub.selected_camera(Some(tab), "bert"), None, "only own tabs");
         assert_eq!(hub.camera_tabs("anna")[0]["camera_selected"].as_u64(), Some(1));
         // without a camera the stream shows the selected one
