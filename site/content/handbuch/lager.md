@@ -109,7 +109,7 @@ Für die KI gibt es dazu das lesende Werkzeug `delivery_lines` (offene Lieferung
 
 ### Bestellung per E-Mail an den Lieferanten
 
-Seit Version 0.4 schickt ElagER offene Bestellpositionen als **Bestellung** mit PDF direkt an den Lieferanten. Vorher einrichten:
+Seit Version 0.5 schickt ElagER offene Bestellpositionen als **Bestellung** mit PDF direkt an den Lieferanten. Vorher einrichten:
 
 - Betriebsdaten und E-Mail-Versand unter Einstellungen → Betrieb (siehe [Betrieb und Adressen]({{< relref "firmendaten.md" >}})); die eigene Anschrift ist die Lieferanschrift der Bestellung.
 - Beim Lieferanten die E-Mail-Adressen mit Zweck „Bestellungen“ und, falls vorhanden, im Feld **Kundennr.** unsere Kundennummer bei ihm (gilt nur, wenn die Adresse nicht selbst als Kunde markiert ist).

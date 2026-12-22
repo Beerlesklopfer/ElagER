@@ -6,17 +6,16 @@ kurz: "Was ElagER in welcher Version kann, die Teile und wie sie zusammenspielen
 description: "Aufbau von ElagER: Versionslinien, Server elager, Datenbank und ElagER-Erweiterung, elager-cli auf den Arbeitsplätzen, Rollen und Rechte."
 ---
 
-ElagER ist eine **Werkstatt- und Verkaufsverwaltung für Elektrotechnik**: Lager, Bestellungen, KiCad-Projekte und Firmware, dazu seit Version 0.4 Rechnungen und Bestellungen per E-Mail.
+ElagER ist eine **Werkstatt- und Verkaufsverwaltung für Elektrotechnik**: Lager, Bestellungen, KiCad-Projekte und Firmware, dazu seit Version 0.5 Verkauf und Finanzbuchhaltung.
 
 ## Versionen
 
 | Version | Inhalt |
 |---|---|
 | 0.3 | nur das Lager: Lager- und Werkstattverwaltung ohne Verkauf |
-| 0.4 | dazu die Rechnungsstellung: Einstellungen → Betrieb, Rechnungen mit E-Rechnung (ZUGFeRD), Versand per E-Mail, Zahlungserinnerung, Bestellungen per E-Mail an Lieferanten |
-| 0.5 (geplant) | Finanzbuchhaltung: Buchungsjournal, EÜR, DATEV-Export – noch nicht gebaut |
+| 0.5 | dazu Verkauf und Finanzbuchhaltung: Einstellungen → Betrieb, Angebote, Auftragsbestätigungen, Rechnungen mit E-Rechnung (ZUGFeRD), Versand per E-Mail, Bestellungen per E-Mail an Lieferanten, Eingangsbelege, Bankabgleich, Buchungsjournal, Anlagenverzeichnis, EÜR, DATEV-Export (0.4 wurde nie veröffentlicht) |
 
-Dieses Handbuch beschreibt Version 0.4.
+Dieses Handbuch beschreibt Version 0.5 (Zweig `development`).
 
 ## Die Teile
 
@@ -101,7 +100,7 @@ Was EleLa nicht kennt, legt ElagER in eigene Tabellen mit dem Präfix `elager_`.
 | `elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand` | Bestellungen per E-Mail an Lieferanten; versendete sperrt die Datenbank |
 | `elager_lieferschein` (mit Positionen) | Lieferscheine: Tabellen angelegt, in der Oberfläche noch nicht benutzt |
 
-Die Erweiterung trägt eine Versionsnummer; ElagER 0.4 kennt Version 28. `elager db install` richtet sie einmal ein, danach hebt jeder Start eine ältere Erweiterung von selbst auf den neuesten Stand. Ist die Erweiterung in der Datenbank neuer, als das Programm kennt, startet ElagER nicht und bittet um ein Update. Einzelheiten in [Installation und Einrichtung]({{< relref "installation.md#datenbank-und-erweiterung" >}}).
+Die Erweiterung trägt eine Versionsnummer; das Release 0.5.0 kennt Version 51, der Zweig `development` Version 52. `elager db install` richtet sie einmal ein, danach hebt jeder Start eine ältere Erweiterung von selbst auf den neuesten Stand. Ist die Erweiterung in der Datenbank neuer, als das Programm kennt, startet ElagER nicht und bittet um ein Update. Einzelheiten in [Installation und Einrichtung]({{< relref "installation.md#datenbank-und-erweiterung" >}}).
 
 ## Der Arbeitsplatz: `elager-cli`
 
