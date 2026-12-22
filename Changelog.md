@@ -4,6 +4,10 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-22 – Badges im README (`docs/readme-badges`)
+
+- README: Badges für CI-Status (development), aktuelles Release, Lizenz und Downloads neben dem Glama-Badge; die Glama-Karte (Qualitäts- und Wartungswertung) im Abschnitt zur KI-Schnittstelle.
+
 ### 2026-12-22 – Glama-Eintrag im README (`docs/glama-badge`)
 
 - README: Badge und Abschnitt zum Eintrag von ElagER im MCP-Verzeichnis von Glama (Werkzeuge ansehen, Qualitätsbewertung, Ausprobieren im MCP Inspector mit leerer Datenbank, nur lesend). Voraussetzung für die Aufnahme in die Liste awesome-mcp-servers.
