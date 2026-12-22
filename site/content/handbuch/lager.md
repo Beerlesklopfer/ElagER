@@ -50,7 +50,17 @@ Jede Mengenänderung ist eine **Buchung** im Journal (EleLa-Tabelle `bauteilbewe
 - **Umlagern:** Der Dialog schlägt die ganze Menge vor. Wandert alles an einen neuen Ort, zieht der Lagerplatz selbst um (ohne Buchung). Sonst wird umgebucht.
 - **Inventur:** zählt einen Platz. Auch eine Zählung ohne Änderung erscheint im Journal (mit Menge 0), damit der Platz als gezählt gilt.
 
-Die **Inventurliste** (aus der Übersicht über den Lagerwert oder aus dem Kopf einer Kiste) zeigt je Lagerplatz Menge, Stückpreis, Wert und die letzte Zählung. Filter „Ohne Preis“ und „Noch nicht gezählt“ (seit einem Stichtag) helfen bei der Jahresinventur; „CSV exportieren“ gibt die Liste mit Summen aus.
+Die **Inventurliste** (aus der Übersicht über den Lagerwert oder aus dem Kopf einer Kiste) zeigt je Lagerplatz Menge, Stückpreis, Wert und die letzte Zählung. Filter „Ohne Preis“ und „Noch nicht gezählt“ (seit einem Stichtag) helfen bei der Jahresinventur; die Knöpfe **CSV**, **XLSX**, **JSON** und **PDF** laden die angezeigte Auswahl mit Summen herunter.
+
+### Nachweis für Versicherung und Steuer
+
+Für die Versicherung (Wiederbeschaffungswert) und die Bestandsbewertung zum Jahresende ist die heruntergeladene Inventurliste ein Nachweis:
+
+- **Kopf:** Stichtag (Zeitpunkt der Erstellung), Firma aus Einstellungen → Betrieb, wer die Liste erstellt hat, Umfang (Kisten und Filter), Abdeckung (Anteil der Stück mit Preis) und die Bewertungsregel im Wortlaut. In der CSV steht der Kopf nach der Tabelle, in der XLSX auf dem Blatt „Übersicht“.
+- **Je Lagerplatz** zusätzlich die Bestellnummer des verwendeten Angebots, der Preisstand (Änderungsdatum des Angebots bzw. der Variante), die Bemerkung des Angebots und die Spalte **Vergleichstyp**: Steht in der Bemerkung eines Angebots „Vergleichstyp für Bewertung“, gilt der Preis für einen vergleichbaren Typ, nicht für das Bauteil selbst. In der Liste ist er mit „VT“ markiert; die Legende steht unter der Tabelle.
+- **Drei Werte:** „Wert“ nach der Regel oben (dieser Wert ergibt den Lagerwert), „Wert Wiederbeschaffung“ = Menge × günstigstes aktuelles Lieferantenangebot je Stück, „Wert Einkauf“ = Menge × eigener gewichteter Einkaufspreis der Variante aus den Wareneingängen. Fehlt ein Preis, bleibt die Zelle leer; die Summen zählen nur, was einen Preis hat.
+- **XLSX:** Blatt „Lagerplätze“ mit einer Zeile je Platz, Zwischensumme je Kiste und Gesamtsumme; Zahlen sind Zahlen, Beträge im €-Format. **PDF:** A4 quer zum Abheften, nach Kisten gruppiert mit Zwischensummen, am Ende Ort, Datum und Unterschrift.
+- **Protokoll:** Jeder Download (CSV, XLSX, PDF, JSON) wird mit Zeit, Benutzer, Umfang, Dateigröße und SHA-256 der Datei protokolliert (`GET /api/stock/value/exports`, der Hash steht auch im Antwortkopf `X-ElageR-Sha256`). So lässt sich später zeigen, dass eine abgeheftete Datei unverändert die von ElagER erzeugte ist (`sha256sum inventur-….pdf`). Das Protokoll wird nie geändert oder gelöscht.
 
 Der **Lagerwert** rechnet mit dem Preis der Variante, sonst mit dem günstigsten Lieferantenangebot je Stück (Preis je Verpackungseinheit ÷ VPE, abzüglich Rabatt). Die Übersicht sagt dazu, welcher Anteil der Stücke einen Preis hat.
 

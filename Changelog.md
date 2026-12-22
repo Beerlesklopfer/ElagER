@@ -4,6 +4,14 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-22 – Inventurliste als Nachweis (`feat/inventur-nachweis`)
+
+- **Downloads XLSX, PDF und JSON** neben CSV: `GET /api/stock/value.xlsx` (Blatt „Übersicht“ mit Kopf und Summen je Kiste, Blatt „Lagerplätze“ mit Zwischensumme je Kiste und Gesamtsumme, Zahlen als Zahlen, Beträge im €-Format; Bibliothek `rust_xlsxwriter`, MIT/Apache-2.0), `GET /api/stock/value.pdf` (Typst wie die Rechnung, A4 quer, nach Kisten gruppiert, Legende, Ort/Datum/Unterschrift) und `GET /api/stock/value.json` (Liste mit Kopf als Datei); dieselben Parameter `kiste`, `filter`, `seit` wie die CSV, dasselbe Recht wie die Ansicht. Die Ansicht Inventur hat dafür die Knöpfe CSV, XLSX, JSON, PDF und zeigt die beiden Vergleichswerte.
+- **Nachweis-Angaben:** Kopf mit Stichtag, Firma (Einstellungen → Betrieb), Benutzer, Abdeckung, Bewertungsregel und Umfang in allen vier Formaten (CSV: nach der Tabelle); je Platz Bestellnummer, Preisstand und Bemerkung des verwendeten Angebots und die Spalte „Vergleichstyp“ (Bemerkung enthält „Vergleichstyp für Bewertung“).
+- **Zwei Wertspalten** im Domain-Code, also auch in `/api/stock/value` und MCP `stock_value` (nur ergänzt): `wert_wiederbeschaffung` = Menge × günstigstes aktuelles Angebot je Stück, `wert_einkauf` = Menge × E-Preis der Variante, je Platz, Kiste und gesamt. „Wert“ und Lagerwert bleiben unverändert.
+- **Exportprotokoll** `elager_inventur_export` (Erweiterung v52): jeder Download mit Zeit, Benutzer, Format, Dateiname, Größe, SHA-256, Umfang, Plätzen und Wert; Zeitstempel- und Audit-Trigger, Sperr-Trigger gegen Ändern und Löschen. Lesen über `GET /api/stock/value/exports`, der Hash auch im Antwortkopf `X-ElageR-Sha256`. Ist die Datenbank schreibgeschützt, wird ohne Protokoll ausgeliefert (Warnung im Log).
+- **Doku:** Handbuch Lager, Abschnitt „Nachweis für Versicherung und Steuer“; neue Texte in fünf Sprachen.
+
 ### 2026-12-21 – Händler-Schnittstellen: Mouser (`feat/shops-mouser`)
 
 - **Mouser als zweiter Händler** (`src/shops/mouser.rs`, Mouser Search API v1): Stichwortsuche und Suche nach Mouser- oder Herstellernummer mit dem Schlüssel aus `[Mouser] ApiKey` oder `ELAGER_MOUSER_KEY` (Umgebung hat Vorrang). Dieselben Funktionen wie bei DigiKey: „Bei Mouser suchen“ im Reiter Lieferanten legt ein Angebot an (Adresse „Mouser“ bzw. „Mouser Electronics“ wird am Namen gefunden, sonst nach Rückfrage angelegt), „Von Mouser übernehmen …“ im Dialog Neues Bauteil (Variante mit Hersteller und SMD/THT, Datenblatt als Datei, Produktbild), Abgleich je Bauteil, aller Angebote und optional nachts, Status und „Verbindung testen“ unter Einstellungen → Händler, MCP `supplier_lookup` mit `shop: "mouser"`. SMD-Widerstände, -Kondensatoren und -Induktivitäten wie bei DigiKey in Packungen zu 100.

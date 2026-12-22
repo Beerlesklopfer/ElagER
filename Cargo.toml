@@ -98,6 +98,8 @@ roxmltree = "0.21"
 # official SDK, Apache-2.0. No reqwest/TLS of its own: requests go through
 # src/httpc.rs (hyper, rustls with ring, Mozilla roots) as an SDK transport
 anthropic = { version = "0.3", default-features = false, features = ["rt-tokio"] }
+# Inventory list as XLSX (/api/stock/value.xlsx); MIT OR Apache-2.0, only zip as dependency
+rust_xlsxwriter = { version = "0.107", default-features = false }
 
 # Detaching from the terminal (setsid) for background operation
 [target.'cfg(unix)'.dependencies]

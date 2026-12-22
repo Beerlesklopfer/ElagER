@@ -3,7 +3,8 @@
 <script>
   // Inventory list: every storage place with price per piece, price source, value and
   // the date of its last count; filters for places without price and places not counted
-  // (since a cutoff date); totals per box and overall; CSV export.
+  // (since a cutoff date); totals per box and overall; downloads as CSV, XLSX, JSON and
+  // PDF with a header of evidence (the server logs every download with its SHA-256).
   import { partClick } from '../lib/partpopup.svelte.js';
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
@@ -59,21 +60,29 @@
     : t('inventory.src_none');
   const coverage = (s) => t('inventory.coverage', { pct: percent(s.abdeckung), n: qty(s.plaetze_bepreist), of: qty(s.plaetze) });
 
-  async function csv() {
+  // the name the server gives (Content-Disposition), else inventur-<local date>.<ext>
+  function fileName(res, ext) {
+    const m = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '');
+    if (m) return m[1];
+    // the local date (toISOString would give the UTC date, a day off around midnight)
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `inventur-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.${ext}`;
+  }
+
+  async function download(ext) {
     busy = true;
     try {
-      const res = await api.raw(`/stock/value.csv${qs(params())}`);
+      const res = await api.raw(`/stock/value.${ext}${qs(params())}`);
       const blob = await res.blob();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      // the local date (toISOString would give the UTC date, a day off around midnight)
-      const d = new Date();
-      const pad = (n) => String(n).padStart(2, '0');
-      a.download = `inventur-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.csv`;
+      a.download = fileName(res, ext);
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     } catch (e) { fail(e); } finally { busy = false; }
   }
+  const formats = [['csv', 'inventory.csv'], ['xlsx', 'inventory.xlsx'], ['json', 'inventory.json'], ['pdf', 'inventory.pdf']];
 
   function count(p) {
     countEntry = { ...p, id: p.bauteilkiste_id };
@@ -104,13 +113,21 @@
       </label>
     {/if}
     <span class="grow"></span>
-    <button class="btn" onclick={csv} disabled={busy || !data?.plaetze.length}>{t('inventory.csv')}</button>
+    <div class="seg dl" role="group" aria-label={t('inventory.download')} title={t('inventory.download_hint')}>
+      {#each formats as [ext, key] (ext)}
+        <button type="button" onclick={() => download(ext)} disabled={busy || !data?.plaetze.length}>{t(key)}</button>
+      {/each}
+    </div>
   </header>
 
   {#if data}
     <p class="sum">
       {filter ? t('inventory.total_filtered') : t('inventory.total')} <strong class="mono">{euro(data.summe.wert)}</strong>
       <span class="muted">· {qty(data.summe.stueck)} {t('storage.pieces')} · {coverage(data.summe)}</span>
+    </p>
+    <p class="muted small">
+      {t('inventory.value_replacement')} <span class="mono">{euro(data.summe.wert_wiederbeschaffung)}</span>
+      · {t('inventory.value_purchase')} <span class="mono">{euro(data.summe.wert_einkauf)}</span>
     </p>
     <p class="muted small">{t('inventory.price_rule')}</p>
     {#if data.plaetze.length}
@@ -134,7 +151,7 @@
                   <td>{p.variante ?? ''} <span class="muted">{p.gehause ?? ''}</span></td>
                   <td class="num mono">{qty(p.menge)}</td>
                   <td class="num mono">{p.preis_stueck != null ? money(p.preis_stueck) : ''}</td>
-                  <td class="small" class:muted={p.preis_quelle !== 'keine'} class:warn={p.preis_quelle === 'keine'}>{source(p)}</td>
+                  <td class="small" class:muted={p.preis_quelle !== 'keine'} class:warn={p.preis_quelle === 'keine'}>{source(p)}{#if p.vergleichstyp} <abbr class="vt" title={t('inventory.comparable_hint')}>{t('inventory.comparable')}</abbr>{/if}</td>
                   <td class="num mono strong">{p.preis_stueck != null ? euro(p.wert) : ''}</td>
                   <td class="small">{p.inventur ? date(p.inventur) : t('inventory.never')}</td>
                   <td class="num"><button class="btn small quiet" onclick={() => count(p)}>{t('storage.count')}</button></td>
@@ -162,6 +179,9 @@
   .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: var(--r-s); overflow: hidden; }
   .seg button { border: 0; background: var(--silk); padding: 6px var(--s4); cursor: pointer; }
   .seg button.on { background: var(--ink); color: #fff; font-weight: 700; }
+  .seg.dl button + button { border-left: 1px solid var(--line-2); }
+  .seg button:disabled { cursor: default; opacity: .5; }
+  .vt { font-weight: 700; text-decoration: none; color: #7a5408; }
   .sum { margin: 0; }
   .sum strong { font-size: 1.3rem; }
   .panel { padding: var(--s3) var(--s4) var(--s4); overflow: auto; }

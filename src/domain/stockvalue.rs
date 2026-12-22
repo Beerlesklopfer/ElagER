@@ -15,6 +15,19 @@
 //!    quantity, the cheapest offer of all is taken;
 //! 3. none.
 //!
+//! Besides that value (the valuation of the list and its totals) every place
+//! carries two comparison values, both rounded to cents and None when there is
+//! no price for them:
+//! - `wert_wiederbeschaffung`: quantity × the cheapest current supplier offer
+//!   per piece (rule 2 above, also when the variant has its own price);
+//! - `wert_einkauf`: quantity × the variant's `EPreis` (own weighted purchase
+//!   price, rule 1).
+//!
+//! As evidence the place names the offer its price comes from: order number
+//! (`BestellNr`), price date (`AendDatum` of the offer, of the variant for
+//! rule 1), the offer's note, and whether that note marks the offer as a
+//! comparable type used for the valuation only ([`is_vergleichstyp`]).
+//!
 //! Everything comes from at most three queries (places, offers, last counts),
 //! whatever the number of places; the last counts (a scan of the journal) only
 //! when asked for ([`Detail`]).
@@ -28,6 +41,20 @@ use std::collections::HashMap;
 /// Booking reason of a count; a reason given with a count that does not start
 /// with it follows after a colon (see [`super::stock::set_count`]).
 pub const INVENTUR: &str = "Inventur";
+
+/// The valuation rule in words (headers of the exports).
+pub const BEWERTUNGSREGEL: &str = "Stückpreis: E-Preis der Variante (eigener gewichteter Einkaufspreis aus den Wareneingängen), \
+    sonst das günstigste Lieferantenangebot je Stück (E-Preis je VPE ÷ VPE, abzüglich Rabatt, Preisstaffel zur Menge des Platzes); \
+    Angebote gesperrter oder gelöschter Lieferanten zählen nicht. Wert = Menge × Stückpreis, auf Cent gerundet. \
+    Wert Wiederbeschaffung = Menge × günstigstes aktuelles Angebot je Stück; Wert Einkauf = Menge × E-Preis der Variante.";
+
+/// Does an offer note mark a comparable type? The note of an offer that is
+/// not the part itself but a comparable type, entered only to value the
+/// stock, says "Vergleichstyp für Bewertung"; the word "Vergleichstyp"
+/// counts, in any case.
+pub fn is_vergleichstyp(note: Option<&str>) -> bool {
+    note.is_some_and(|n| n.to_lowercase().contains("vergleichstyp"))
+}
 
 /// Which storage places to value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,7 +108,22 @@ pub struct PlaceValue {
     pub preis_quelle: &'static str,
     /// supplier of the offer the price comes from
     pub lieferant: Option<String>,
+    /// order number (`BestellNr`) of that offer
+    pub bestellnr: Option<String>,
+    /// date of the price (`YYYY-MM-DD`): `AendDatum` of the offer, or of the
+    /// variant when the price is the variant's
+    pub preis_datum: Option<String>,
+    /// note (`Bemerkung`) of the offer
+    pub bemerkung: Option<String>,
+    /// the offer is a comparable type ([`is_vergleichstyp`])
+    pub vergleichstyp: bool,
     pub wert: f64,
+    /// cheapest current supplier offer per piece (None: no offer)
+    pub preis_wiederbeschaffung: Option<f64>,
+    /// quantity × `preis_wiederbeschaffung` (None: no offer)
+    pub wert_wiederbeschaffung: Option<f64>,
+    /// quantity × the variant's `EPreis` (None: no own purchase price)
+    pub wert_einkauf: Option<f64>,
     /// last booking with reason "Inventur" (`YYYY-MM-DD HH:MM:SS.zzz`)
     pub inventur: Option<String>,
 }
@@ -108,6 +150,10 @@ impl PlaceValue {
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct Totals {
     pub wert: f64,
+    /// sum of `wert_wiederbeschaffung` (places with an offer)
+    pub wert_wiederbeschaffung: f64,
+    /// sum of `wert_einkauf` (places with an own purchase price)
+    pub wert_einkauf: f64,
     pub stueck: f64,
     pub stueck_bepreist: f64,
     pub plaetze: i64,
@@ -126,12 +172,16 @@ impl Totals {
             t.plaetze += 1;
             t.stueck += p.menge;
             t.wert += p.wert;
+            t.wert_wiederbeschaffung += p.wert_wiederbeschaffung.unwrap_or(0.0);
+            t.wert_einkauf += p.wert_einkauf.unwrap_or(0.0);
             if p.priced() {
                 t.plaetze_bepreist += 1;
                 t.stueck_bepreist += p.menge;
             }
         }
         t.wert = cents(t.wert);
+        t.wert_wiederbeschaffung = cents(t.wert_wiederbeschaffung);
+        t.wert_einkauf = cents(t.wert_einkauf);
         t.abdeckung = if t.stueck > 0.0 { t.stueck_bepreist / t.stueck } else { 1.0 };
         t
     }
@@ -167,21 +217,28 @@ pub fn box_totals(places: &[PlaceValue]) -> Vec<BoxTotals> {
         .collect()
 }
 
-/// Price per piece of a place: variant price, else the cheapest offer.
-/// `offers` hold only offers with a usable price ([`valid_offer`]).
-fn price_of(variant_price: Option<f64>, offers: Option<&Vec<Row>>, menge: f64) -> (Option<f64>, &'static str, Option<String>) {
-    if let Some(p) = variant_price.filter(|p| p.is_finite() && *p > 0.0) {
-        return (Some(p), "variante", None);
-    }
-    let Some(offers) = offers.filter(|o| !o.is_empty()) else { return (None, "keine", None) };
-    let best = choose_offer_in(offers, menge).map(|(i, _)| &offers[i]).or_else(|| {
-        // no tier applies to this quantity: the cheapest offer of all
-        offers.iter().min_by(|a, b| piece_price(a).total_cmp(&piece_price(b)))
-    });
-    match best {
-        Some(o) => (Some(piece_price(o)), "angebot", o.text("lieferant")),
-        None => (None, "keine", None),
-    }
+/// The cheapest offer per piece for `menge` pieces (price tiers), else the
+/// cheapest of all when no tier applies to the quantity. `offers` hold only
+/// offers with a usable price ([`valid_offer`]).
+fn cheapest_offer(offers: Option<&Vec<Row>>, menge: f64) -> Option<&Row> {
+    let offers = offers.filter(|o| !o.is_empty())?;
+    choose_offer_in(offers, menge)
+        .map(|(i, _)| &offers[i])
+        .or_else(|| offers.iter().min_by(|a, b| piece_price(a).total_cmp(&piece_price(b))))
+}
+
+/// The variant's own price per piece, if usable.
+fn own_price(variant_price: Option<f64>) -> Option<f64> {
+    variant_price.filter(|p| p.is_finite() && *p > 0.0)
+}
+
+/// Date part (`YYYY-MM-DD`) of a stored timestamp.
+fn day(ts: Option<String>) -> Option<String> {
+    ts.map(|d| d.trim().get(..10).unwrap_or(d.trim()).to_string()).filter(|d| !d.is_empty())
+}
+
+fn text_of(r: &Row, key: &str) -> Option<String> {
+    r.text(key).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 /// Value of a place in euros, rounded to cents: totals are sums of the rounded
@@ -202,7 +259,7 @@ pub async fn place_values(db: &Db, scope: Scope, detail: Detail) -> Result<Vec<P
         format!(
             "SELECT k.ID AS id, k.Kiste_ID AS kiste_id, x.Bezeichnung AS kiste, k.Lagernr AS lagernr, k.Bauteil_ID AS bauteil_id, \
              b.Bezeichnung AS bauteil, k.BauteilVariante_ID AS bauteilvariante_id, v.Bezeichnung AS variante, \
-             g.Bezeichnung AS gehause, k.Menge AS menge, v.EPreis AS v_epreis \
+             g.Bezeichnung AS gehause, k.Menge AS menge, v.EPreis AS v_epreis, v.AendDatum AS v_aenddatum \
              FROM bauteilkiste k \
              LEFT JOIN kiste x ON x.ID = k.Kiste_ID \
              LEFT JOIN bauteil b ON b.ID = k.Bauteil_ID \
@@ -214,23 +271,35 @@ pub async fn place_values(db: &Db, scope: Scope, detail: Detail) -> Result<Vec<P
     } else {
         format!(
             "SELECT k.ID AS id, k.Kiste_ID AS kiste_id, k.Lagernr AS lagernr, k.Bauteil_ID AS bauteil_id, \
-             k.BauteilVariante_ID AS bauteilvariante_id, k.Menge AS menge, v.EPreis AS v_epreis \
+             k.BauteilVariante_ID AS bauteilvariante_id, k.Menge AS menge, v.EPreis AS v_epreis, v.AendDatum AS v_aenddatum \
              FROM bauteilkiste k LEFT JOIN bauteilvariante v ON v.ID = k.BauteilVariante_ID \
              WHERE {cond} ORDER BY k.Kiste_ID, k.Lagernr, k.ID"
         )
     };
     let places = db.query(&sql, &params).await?;
-    // offers of the variants in scope (only those without their own price matter)
-    let deleted = super::parts::not_deleted(&*db.schema().await, "a", "l");
+    // offers of the variants in scope: the price of those without their own
+    // price, the replacement value of all. Order number, note and date are
+    // evidence of the list only (`Detail::Full`), and only where EleLa has the column.
+    let (deleted, evidence) = {
+        let schema = db.schema().await;
+        let mut ev = String::new();
+        if detail.names() {
+            for (col, alias) in [("BestellNr", "bestellnr"), ("Bemerkung", "bemerkung"), ("AendDatum", "aenddatum")] {
+                if schema.has_col("bauteiladr", col) {
+                    ev.push_str(&format!(", a.{col} AS {alias}"));
+                }
+            }
+        }
+        (super::parts::not_deleted(&schema, "a", "l"), ev)
+    };
     let offer_rows = db
         .query(
             &format!(
                 "SELECT a.ID AS id, a.BauteilVariante_ID AS bauteilvariante_id, a.Adr_ID AS adr_id, a.EPreis AS epreis, \
-                 a.VPEMenge AS vpemenge, a.EPMenge AS epmenge, a.Rabatt AS rabatt, l.Bezeichnung AS lieferant, l.Rabatt AS adr_rabatt \
+                 a.VPEMenge AS vpemenge, a.EPMenge AS epmenge, a.Rabatt AS rabatt, l.Bezeichnung AS lieferant, l.Rabatt AS adr_rabatt{evidence} \
                  FROM bauteiladr a LEFT JOIN adr l ON l.ID = a.Adr_ID \
                  WHERE a.EPreis > 0 AND (l.Gesperrt = 0 OR l.Gesperrt IS NULL){deleted} \
-                 AND a.BauteilVariante_ID IN (SELECT k.BauteilVariante_ID FROM bauteilkiste k \
-                   LEFT JOIN bauteilvariante v ON v.ID = k.BauteilVariante_ID WHERE {cond} AND (v.EPreis IS NULL OR v.EPreis <= 0)) \
+                 AND a.BauteilVariante_ID IN (SELECT k.BauteilVariante_ID FROM bauteilkiste k WHERE {cond}) \
                  ORDER BY a.ID"
             ),
             &params,
@@ -275,7 +344,18 @@ pub async fn place_values(db: &Db, scope: Scope, detail: Detail) -> Result<Vec<P
             let id = r.int("id")?;
             let vid = r.int("bauteilvariante_id");
             let menge = r.float("menge").unwrap_or(0.0);
-            let (preis, quelle, lieferant) = price_of(r.float("v_epreis"), vid.and_then(|v| offers.get(&v)), menge);
+            let own = own_price(r.float("v_epreis"));
+            let offer = cheapest_offer(vid.and_then(|v| offers.get(&v)), menge);
+            let ersatz = offer.map(piece_price);
+            // the offer the valuation uses (None: the variant's price or no price)
+            let used = if own.is_some() { None } else { offer };
+            let (preis, quelle) = match (own, ersatz) {
+                (Some(p), _) => (Some(p), "variante"),
+                (None, Some(p)) => (Some(p), "angebot"),
+                (None, None) => (None, "keine"),
+            };
+            let bemerkung = used.and_then(|o| text_of(o, "bemerkung"));
+            let value = |p: f64| cents(p * menge.max(0.0));
             Some(PlaceValue {
                 bauteilkiste_id: id,
                 kiste_id: r.int("kiste_id"),
@@ -289,8 +369,19 @@ pub async fn place_values(db: &Db, scope: Scope, detail: Detail) -> Result<Vec<P
                 menge,
                 preis_stueck: preis,
                 preis_quelle: quelle,
-                lieferant,
-                wert: preis.map(|p| cents(p * menge.max(0.0))).unwrap_or(0.0),
+                lieferant: used.and_then(|o| o.text("lieferant")),
+                bestellnr: used.and_then(|o| text_of(o, "bestellnr")),
+                preis_datum: match used {
+                    Some(o) => day(o.text("aenddatum")),
+                    None if own.is_some() => day(r.text("v_aenddatum")),
+                    None => None,
+                },
+                vergleichstyp: is_vergleichstyp(bemerkung.as_deref()),
+                bemerkung,
+                wert: preis.map(value).unwrap_or(0.0),
+                preis_wiederbeschaffung: ersatz,
+                wert_wiederbeschaffung: ersatz.map(value),
+                wert_einkauf: own.map(value),
                 inventur: counted.remove(&id),
             })
         })
@@ -380,17 +471,46 @@ fn csv_field(s: &str) -> String {
     }
 }
 
+/// Price source in words (exports).
+pub fn source_label(quelle: &str) -> &'static str {
+    match quelle {
+        "variante" => "Variante",
+        "angebot" => "Angebot",
+        _ => "ohne Preis",
+    }
+}
+
+/// Column titles of the place table (CSV and XLSX).
+pub const COLUMNS: [&str; 17] = [
+    "Kiste",
+    "Fach",
+    "Bauteil",
+    "Variante",
+    "Gehäuse",
+    "Menge",
+    "Stückpreis",
+    "Preisquelle",
+    "Lieferant",
+    "Bestellnr.",
+    "Preisstand",
+    "Vergleichstyp",
+    "Bemerkung Angebot",
+    "Wert",
+    "Wert Wiederbeschaffung",
+    "Wert Einkauf",
+    "Letzte Inventur",
+];
+
 /// The inventory list as CSV for spreadsheets: semicolon separated, decimal
-/// comma, UTF-8 with BOM, the overall total as last line.
-pub fn inventory_csv(inv: &Inventory) -> String {
+/// comma, UTF-8 with BOM, the overall total as last line of the table, then
+/// after an empty line the evidence `header` (key; value) – the table stays
+/// first, so an import that reads the first line as column titles still works.
+pub fn inventory_csv(inv: &Inventory, header: &[(&str, String)]) -> String {
     let mut out = String::from("\u{feff}");
-    out.push_str("Kiste;Fach;Bauteil;Variante;Gehäuse;Menge;Stückpreis;Preisquelle;Lieferant;Wert;Letzte Inventur\r\n");
+    out.push_str(&COLUMNS.join(";"));
+    out.push_str("\r\n");
+    let opt_num = |v: Option<f64>, d: usize| v.map(|v| de_num(v, d)).unwrap_or_default();
     for p in &inv.plaetze {
-        let quelle = match p.preis_quelle {
-            "variante" => "Variante",
-            "angebot" => "Angebot",
-            _ => "ohne Preis",
-        };
         let text = |v: Option<&str>| csv_text(v.unwrap_or_default());
         let cells = [
             text(Some(p.kiste.as_deref().unwrap_or("ohne Kiste"))),
@@ -399,16 +519,35 @@ pub fn inventory_csv(inv: &Inventory) -> String {
             text(p.variante.as_deref()),
             text(p.gehause.as_deref()),
             de_qty(p.menge),
-            p.preis_stueck.map(|v| de_num(v, 4)).unwrap_or_default(),
-            text(Some(quelle)),
+            opt_num(p.preis_stueck, 4),
+            text(Some(source_label(p.preis_quelle))),
             text(p.lieferant.as_deref()),
+            text(p.bestellnr.as_deref()),
+            p.preis_datum.clone().unwrap_or_default(),
+            if p.vergleichstyp { "ja".into() } else { String::new() },
+            text(p.bemerkung.as_deref()),
             de_num(p.wert, 2),
+            opt_num(p.wert_wiederbeschaffung, 2),
+            opt_num(p.wert_einkauf, 2),
             p.inventur.as_deref().and_then(|d| d.get(..10)).unwrap_or_default().to_string(),
         ];
         out.push_str(&cells.join(";"));
         out.push_str("\r\n");
     }
-    out.push_str(&format!(";;Summe;;;{};;;;{};\r\n", de_qty(inv.summe.stueck), de_num(inv.summe.wert, 2)));
+    let s = &inv.summe;
+    out.push_str(&format!(
+        ";;Summe;;;{};;;;;;;;{};{};{};\r\n",
+        de_qty(s.stueck),
+        de_num(s.wert, 2),
+        de_num(s.wert_wiederbeschaffung, 2),
+        de_num(s.wert_einkauf, 2)
+    ));
+    if !header.is_empty() {
+        out.push_str("\r\n");
+        for (k, v) in header {
+            out.push_str(&format!("{};{}\r\n", csv_text(k), csv_text(v)));
+        }
+    }
     out
 }
 
@@ -609,12 +748,19 @@ mod tests {
         assert_eq!(inv.plaetze.len(), 1);
         assert_eq!((inv.summe.stueck, inv.summe.wert, inv.summe.abdeckung), (2.0, 0.0, 0.0));
 
-        let csv = inventory_csv(&inventory(&db, Scope::All, Filter::All, None).await.unwrap());
+        let csv = inventory_csv(&inventory(&db, Scope::All, Filter::All, None).await.unwrap(), &[("Stichtag", "2026-12-22 10:00".into()), ("Umfang", "=alle".into())]);
         let lines: Vec<&str> = csv.lines().collect();
-        assert!(lines[0].starts_with("\u{feff}Kiste;Fach;Bauteil"));
-        assert_eq!(lines[1], format!("Kiste;1;A;A-V;;5;1,0000;Variante;;5,00;{today}"));
-        assert_eq!(lines[2], "Kiste;2;B;B-V;;2;;ohne Preis;;0,00;2020-01-02");
-        assert_eq!(lines[3], ";;Summe;;;7;;;;5,00;");
+        assert_eq!(
+            lines[0],
+            "\u{feff}Kiste;Fach;Bauteil;Variante;Gehäuse;Menge;Stückpreis;Preisquelle;Lieferant;Bestellnr.;Preisstand;Vergleichstyp;Bemerkung Angebot;Wert;Wert Wiederbeschaffung;Wert Einkauf;Letzte Inventur"
+        );
+        // the variant's price: dated by the variant, purchase value = value, no offer
+        assert_eq!(lines[1], format!("Kiste;1;A;A-V;;5;1,0000;Variante;;;{today};;;5,00;;5,00;{today}"));
+        assert_eq!(lines[2], "Kiste;2;B;B-V;;2;;ohne Preis;;;;;;0,00;;;2020-01-02");
+        assert_eq!(lines[3], ";;Summe;;;7;;;;;;;;5,00;0,00;5,00;");
+        // the evidence after an empty line; text that looks like a formula is defused
+        assert_eq!(&lines[4..], ["", "Stichtag;2026-12-22 10:00", "Umfang;'=alle"]);
+        assert!(lines.iter().all(|l| l.is_empty() || l.split(';').count() == 17 || l.split(';').count() == 2), "{lines:?}");
 
         assert!(Filter::parse(Some("quatsch")).is_err());
         assert!(parse_since(Some("2024-13-01")).is_err());
@@ -657,11 +803,12 @@ mod tests {
         let mut p = PlaceValue {
             bauteilkiste_id: 1, kiste_id: None, kiste: None, lagernr: None, bauteil_id: None, bauteil: Some("-12V Regler".into()),
             bauteilvariante_id: None, variante: Some("=1+1".into()), gehause: None, menge: 2.0, preis_stueck: Some(0.5),
-            preis_quelle: "variante", lieferant: None, wert: 1.0, inventur: None,
+            preis_quelle: "variante", lieferant: None, bestellnr: None, preis_datum: None, bemerkung: Some("@x".into()), vergleichstyp: false,
+            wert: 1.0, preis_wiederbeschaffung: None, wert_wiederbeschaffung: None, wert_einkauf: Some(1.0), inventur: None,
         };
         let inv = Inventory { plaetze: vec![p.clone()], kisten: box_totals(&[p.clone()]), summe: Totals::of([&p]) };
-        let line = inventory_csv(&inv).lines().nth(1).unwrap().to_string();
-        assert_eq!(line, "ohne Kiste;;'-12V Regler;'=1+1;;2;0,5000;Variante;;1,00;");
+        let line = inventory_csv(&inv, &[]).lines().nth(1).unwrap().to_string();
+        assert_eq!(line, "ohne Kiste;;'-12V Regler;'=1+1;;2;0,5000;Variante;;;;;'@x;1,00;;1,00;");
         // numbers stay numbers (no apostrophe before a negative quantity)
         p.menge = -1.0;
         assert_eq!(de_qty(p.menge), "-1");
