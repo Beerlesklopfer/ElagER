@@ -14,6 +14,14 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 - **Tests:** Nachweis an freigegebenem Einlagebeleg gespeichert mit richtigem Hash und Audit-Eintrag, Buchung, Betrag, Status und PDF unverändert; Ersetzen, Ändern und Löschen per SQL (Trigger) auf SQLite, PostgreSQL und MariaDB abgewiesen, über REST keine Route (404/405); Ungültig-Markierung behält die Datei, nur einmal, nur mit Grund; stornierter und verworfener Beleg abgewiesen; MCP ohne Bestätigung schreibt nichts; Upgrade v52 → v53 einer alten Anhangtabelle.
 - **Doku:** Verfahrensdokumentation (neu 2.6.4, dazu 2.6, 2.7, 3.3–3.7, 4.6, IKS, Stand DDL v53), Handbuch Rechnungen („Nachweise nachreichen“) und KI-Schnittstelle, `docs/BUCHHALTUNG.md`, `docs/DATENMODELL.md`. Der DATEV-Export enthält keine Belegdateien und bleibt unverändert.
 
+### 2026-12-22 – Badges im README (`docs/readme-badges`)
+
+- README: Badges für CI-Status (development), aktuelles Release, Lizenz und Downloads neben dem Glama-Badge; die Glama-Karte (Qualitäts- und Wartungswertung) im Abschnitt zur KI-Schnittstelle.
+
+### 2026-12-22 – Glama-Eintrag im README (`docs/glama-badge`)
+
+- README: Badge und Abschnitt zum Eintrag von ElagER im MCP-Verzeichnis von Glama (Werkzeuge ansehen, Qualitätsbewertung, Ausprobieren im MCP Inspector mit leerer Datenbank, nur lesend). Voraussetzung für die Aufnahme in die Liste awesome-mcp-servers.
+
 ### 2026-12-22 – Claude-Kosten in der Kopfleiste (`feat/claude-kosten`)
 
 - **Eigene Zählung:** Jede Antwort eines Servers mit `Typ=Anthropic` (KI-Chat „KI fragen“, OCR, Bildtest, Belege lesen) wird mit ihren Tokens (Eingabe, Ausgabe, Cache schreiben 5 min/1 h, Cache lesen) und dem Betrag nach der Preisliste im Code (Listenpreise vom 22.12.2026: Opus 5.5 4/20 $, Sonnet 5.5 2/10 $, Haiku 5.5 0,10/0,50 $ je MTok, dazu Fable 5.x, Opus 5, Sonnet 5 und Opus 4.8 als Rückfallmodell; Cache laut Doku) gezählt: eine Zeile mit Zeit, Benutzer, Modell, Zweck, Tokens und USD in der Tabelle `claude_cost` der Chat-Datei (`chat.sqlite`, nicht die EleLa-Datenbank, keine DDL-Änderung), 400 Tage aufbewahrt. Bei einem Rückfall nach einer Ablehnung zählt jeder Versuch (`usage.iterations`) mit dem Preis seines Modells. Unbekanntes Modell: nur Tokens, Betrag „unbekannt“, einmal Warnung im Log. Der Benutzer kommt aus der Anfrage; Arbeit ohne Anfrage (Mailabruf, MCP) zählt als „System“.
