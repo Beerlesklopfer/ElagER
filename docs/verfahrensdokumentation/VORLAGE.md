@@ -80,13 +80,13 @@ Zeile, die Sie nutzen, gehört als eigene Zeile in Ihre
 | --- | --- | --- | --- |
 | 19.12.2026 | v45 | alle | Erstfassung |
 | 22.12.2026 | v48 | 2.1, 3.3, 3.4 | Kontenrahmen-Verwaltung: Konten umbenennen, eigene Konten, deaktivieren statt löschen, Abgleich mit der Vorlage, CSV-Export und -Import, Kennzeichen „Steuerberater prüft“ |
-| 22.12.2026 | v49 | 2.5.1, 3.3, 3.4 | Vorkasse an Lieferanten als geleistete Anzahlung, Verrechnung bei der Freigabe, Storno |
-| 22.12.2026 | v50 | 2.2, 2.4.1, 3.3–3.5 | Auftragsbestätigungen an Kunden (`AB…`) mit PDF, Versandprotokoll und Materialreservierung |
-| 22.12.2026 | v47, v51 | 1.1, 2.12, 3.3, 3.4, L13 | Anlagenverzeichnis, AfA („digitales Wirtschaftsgut, 1 Jahr“), Anlagenabgänge (Verkauf, Verschrottung, Verlust/Defekt, Entnahme) |
-| 22.12.2026 | v52 | 2.13, 3.3, 3.6, 4.6 | Inventurliste als Nachweis (CSV, XLSX, PDF, JSON) mit Exportprotokoll und SHA-256 |
+| 22.12.2026 | v49 | 1.5, 2.5.1, 3.3, 3.4, 5 | Vorkasse an Lieferanten als geleistete Anzahlung, Verrechnung bei der Freigabe, Storno |
+| 22.12.2026 | v50 | 1.5, 2.2, 2.4.1, 3.3–3.5, 5, L23 | Auftragsbestätigungen an Kunden (`AB…`) mit PDF, Versandprotokoll und Materialreservierung |
+| 22.12.2026 | v47, v51 | 1.1, 1.5, 2.12, 3.3–3.5, 5, L13, A15 | Anlagenverzeichnis, AfA („digitales Wirtschaftsgut, 1 Jahr“), Anlagenabgänge (Verkauf, Verschrottung, Verlust/Defekt, Entnahme) |
+| 22.12.2026 | v52 | 1.5, 2.13, 3.3, 3.5, 3.6, 4.4, 4.6, 5, L24, A16 | Inventurliste als Nachweis (CSV, XLSX, PDF, JSON) mit Exportprotokoll und SHA-256 |
 | 22.12.2026 | – | 4.4 | Sicherungskopien der `elager.ini` außerhalb der DocRoot |
-| 22.12.2026 | – | 2.6, 3.7, 3.8, L20, L21 | KI: „KI fragen“ im Kamerafenster (auch Claude API von Anthropic), Chatverlauf in eigener Datei, „Belege per KI lesen“ auch über Claude |
-| 22.12.2026 | – | 3.8, L22 | Händler-Schnittstellen DigiKey und Mouser (Preis- und Produktabfrage) |
+| 22.12.2026 | – | 1.6, 2.6, 3.7, 3.8, 5, L20, L21, A17 | KI: „KI fragen“ im Kamerafenster (auch Claude API von Anthropic), Chatverlauf in eigener Datei, „Belege per KI lesen“ auch über Claude |
+| 22.12.2026 | – | 1.6, 3.8, L22 | Händler-Schnittstellen DigiKey und Mouser (Preis- und Produktabfrage) |
 | 22.12.2026 | – | 3.7, L7, L14 | Lücken nachgeführt: Sicherung ohne Ablage, KI-Werkzeuge ohne Bestätigung |
 
 ---
@@ -772,12 +772,16 @@ Anlagenverzeichnis geführt wird.
   über 800 € netto lehnt die Freigabe als Aufwand ab und verweist auf diesen
   Buchungsfall.
 - **AfA:** Es gibt **eine** AfA-Art: „Digitales Wirtschaftsgut,
-  Nutzungsdauer 1 Jahr“ (volle AfA im Jahr der Anlagebuchung, nach den
-  BMF-Schreiben vom 26.02.2021 und 22.02.2022). Lineare AfA fehlt (**Lücke
+  Nutzungsdauer 1 Jahr“ (volle AfA, nach den BMF-Schreiben vom 26.02.2021
+  und 22.02.2022). Das AfA-Jahr ist das Jahr der **Anlagebuchung** im
+  Journal (Zahltag bzw. Freigabe, bei festgeschriebenem Monat der erste
+  offene), nicht unbedingt das Jahr des Belegdatums; beides kann bei der EÜR
+  auseinanderfallen (**vom Steuerberater prüfen**). Lineare AfA fehlt (**Lücke
   L13**). „AfA buchen“ (Buchhaltung → Anlagen) bucht je Geschäftsjahr nach
   Vorschau und Bestätigung *AfA an Anlagekonto* als Eigenbeleg; nie
   automatisch, nie zweimal für dasselbe Jahr (`elager_anlage_afa`), nicht in
-  festgeschriebene Jahre (nachgeholt im ersten offenen Jahr, mit Hinweis).
+  festgeschriebene Jahre. AfA eines festgeschriebenen Jahres holt der Lauf
+  im ersten offenen Jahr nach, mit Hinweis (**vom Steuerberater prüfen**).
   Storno über das Journal.
 - **Abgang** (Anlagenverzeichnis → Abgang, nach Vorschau und
   Sicherheitsabfrage, optional mit Beleg als Datei mit SHA-256):
@@ -794,7 +798,8 @@ Anlagenverzeichnis geführt wird.
   des Abgangsjahres bucht der Abgang mit, die AfA früherer Jahre muss vorher
   gebucht sein. Die Anlage steht danach auf „abgegangen“ (`elager_anlage_abgang`,
   ab Erfassung gesperrt, nur der Storno wird einmal eingetragen). Ein
-  zweiter Abgang wird abgelehnt. Kontennummern und EÜR-Zeilen der neuen
+  zweiter Abgang wird abgelehnt. Bei Regelbesteuerung lehnt ElagER Abgänge
+  ab (Umsatzsteuer auf Verkauf und Entnahme ist nicht umgesetzt, L12). Kontennummern und EÜR-Zeilen der neuen
   Buchungsfälle tragen das Kennzeichen „Steuerberater prüft“.
 - **EÜR:** Der Kauf einer Anlage ist keine Ausgabe; die AfA zählt auf der
   Zeile „AfA auf bewegliche Wirtschaftsgüter“, Veräußerung, Entnahme und
@@ -820,19 +825,23 @@ Umfang) und je Lagerplatz Menge, Wert nach der Bewertungsregel und zwei
 Vergleichswerte: Wiederbeschaffungswert (Menge × günstigstes aktuelles
 Lieferantenangebot) und Einkaufswert (Menge × gewichteter Einkaufspreis der
 Variante), mit Bestellnummer und Preisstand des verwendeten Angebots. Das PDF hat Ort, Datum und eine
-Unterschriftszeile. Jeder Download steht im **Exportprotokoll**
+Unterschriftszeile. Jeder Download (GET) steht im **Exportprotokoll**
 `elager_inventur_export` mit Zeit, Benutzer, Format, Dateiname, Größe,
 **SHA-256** der gelieferten Datei, Umfang und Wert; das Protokoll ist nur
 anfügbar (Trigger gegen Ändern und Löschen, bleibt auch bei
 `db uninstall --purge`). Mit dem Hash lässt sich später zeigen, dass eine
 abgelegte Liste die von ElagER erzeugte ist. Die Datei selbst speichert
 ElagER **nicht**; sie legt der Betrieb ab. Bei schreibgeschützter Datenbank
-wird ohne Protokoll ausgeliefert (Warnung im Log).
+oder einer Erweiterung älter als v52 wird ohne Protokoll ausgeliefert
+(Warnung im Log).
 
 Die Werte sind Vergleichswerte aus Angeboten und Einkaufspreisen, **keine
-steuerliche Bewertung** des Vorratsvermögens. Ob und wie eine Inventur für
-Ihren Betrieb nötig ist (bei EÜR in der Regel kein Bestandsvergleich): **vom
-Steuerberater prüfen**.
+steuerliche Bewertung** des Vorratsvermögens. Ein Angebot mit der Bemerkung
+„Vergleichstyp für Bewertung“ liefert den Preis eines vergleichbaren Teils;
+die Liste markiert solche Plätze mit „VT“. Lieferantenangebote können auch
+ohne Bestätigung über die KI-Schnittstelle oder den nächtlichen
+Händler-Abgleich geändert werden (3.7, 3.8). Ob und wie eine Inventur für
+Ihren Betrieb nötig ist: **vom Steuerberater prüfen**.
 
 **Ihre Angaben:** Inventur zum Stichtag [[31.12. / keine]], Format [[PDF
 unterschrieben / XLSX]], Ablage der Datei [[…]] (Anlage A16)
@@ -931,12 +940,12 @@ PostgreSQL, `TRUNCATE`). Sie gelten also auch für Zugriffe am Programm vorbei.
 | Sachbearbeiter-Momentaufnahme | nie ändern oder löschen |
 | Kreditorennummer | weder änderbar noch löschbar |
 | Festschreibungsart | einmal gewählt, nicht mehr änderbar |
-| Bestätigte Auftragsbestätigung an Kunden | keine Änderung, kein Löschen; nur Statuswechsel (berechnet, storniert) |
+| Bestätigte Auftragsbestätigung an Kunden | keine Änderung der Inhalte, kein Löschen; nur Status (bestätigt, berechnet, storniert – „berechnet“ geht zurück auf „bestätigt“, wenn der Rechnungsentwurf gelöscht wird), Statusdatum und Stornogrund |
 | Vorkasse (`elager_vorkasse`) | Betrag, Tag, Konto, Lieferant und Buchung fest; nur Zuordnung und Storno änderbar; nie löschen |
 | Verrechnung einer Vorkasse | nur der Storno wird einmal eingetragen; nie löschen |
 | Anlagenabgang (`elager_anlage_abgang`) | ab Erfassung fest, nur der Storno wird einmal eingetragen; nie löschen |
 | Exportprotokoll der Inventurliste | nur anfügen |
-| Konto im Kontenrahmen | bebuchte Konten nicht löschbar, nur deaktivierbar |
+| Konto im Kontenrahmen | bebuchte Konten nicht löschbar, nur deaktivierbar – **Prüfung im Programm, kein Trigger**: am Programm vorbei per SQL wäre ein Löschen möglich |
 
 Beim Entfernen der Erweiterung (`elager db uninstall`, auch mit `--purge`)
 bleiben die Buchhaltungstabellen **und ihre Sperr-Trigger** erhalten; entfernt
@@ -1018,12 +1027,16 @@ werden können, siehe 4.4).
   Anlagenabgang (`dispose_asset`), Auftragsbestätigung (`confirm_customer_ab`)
   und die Änderungen am Kontenrahmen. Kein Werkzeug zum Festschreiben.
   **Ohne Bestätigung** schreiben dagegen (Stand 22.12.2026):
-  Rechnungsentwürfe (`create_invoice`, `update_invoice_draft`), Entwürfe von
-  Angeboten, Auftragsbestätigungen an Kunden und Bestellungen, die
-  Betriebsdaten (`set_company`), eigene Bankkonten (`set_bank_account`),
-  Adressen (`create_address`), der Import der Kontenzuordnung
-  (`import_accounts`) und das Einlagern (`receive_order`, bucht den
-  Wareneingang an WE/RE, siehe 2.6.3 und L14). Mit `--ai-readonly`
+  Entwürfe von Rechnungen (`create_invoice`, `update_invoice_draft`,
+  `delete_invoice_draft`), Angeboten, Auftragsbestätigungen an Kunden und
+  Bestellungen (`create_purchase_order` vergibt dabei schon eine Nummer
+  `BE…`), die Betriebsdaten (`set_company`), eigene Bankkonten
+  (`set_bank_account`), Adressen (`create_address`, `update_address`),
+  Lieferantenangebote (`add_supplier_offer`, `update_supplier_offer`,
+  `delete_supplier_offer`) und das Einlagern (`receive_order`, bucht den
+  Wareneingang an WE/RE, siehe 2.6.3 und L14). Grundsatz: Was ausstellt,
+  bestätigt, versendet, freigibt, bucht oder storniert, braucht die
+  Bestätigung – mit der Ausnahme `receive_order`. Mit `--ai-readonly`
   (bzw. `[Server] AiReadonly`) darf die KI nur lesen. Änderungen über die KI
   laufen unter einem eigenen Benutzernamen (Vorgabe „KI-Agent“). Was ein
   externes KI-Programm über diese Schnittstelle liest – auch Rechnungen,
@@ -1069,7 +1082,12 @@ der GoBD (wer bucht, was bleibt nachvollziehbar) und des Datenschutzes
   Gesprächsverlauf, das **Kamerabild** („Kamerabild mitsenden“, ab Werk an),
   gegebenenfalls von ElagER gelesene Codes und die Ergebnisse der lesenden
   **Lagerwerkzeuge**, die das Modell aufruft (Bauteile, Kisten, Gehäuse,
-  Datenblätter, Wissensseiten). Buchhaltungswerkzeuge bekommt der Chat
+  Datenblätter, Wissensseiten). Dazu gehören die Suche, die auch **Adressen
+  und Projekte** findet (Namen von Kunden und Lieferanten, auch
+  Privatpersonen), und die Bauteildetails mit Lieferantenangeboten und
+  Preisen, letzten Lagerbewegungen, Projekten und offenen Bestellungen. So
+  können personenbezogene Daten den Betrieb verlassen, ohne dass jemand sie
+  eintippt. Buchhaltungswerkzeuge (Rechnungen, Journal) bekommt der Chat
   nicht; was der Benutzer selbst eintippt, geht aber mit. Eine Websuche
   läuft, falls eingerichtet, über die eingestellte SearXNG-Adresse.
 - **Wer bucht:** Die KI schlägt nur vor (Karten „Einlagern“ und
@@ -1082,8 +1100,12 @@ der GoBD (wer bucht, was bleibt nachvollziehbar) und des Datenschutzes
   Datenbank (beim Serverdienst `/var/cache/elager/chat.sqlite`, außerhalb
   der DocRoot; `[KI] ChatDatei`). Gespeichert werden Text, Werkzeugschritte
   und Kartenstände, **nie Kamerabilder**. Jeder angemeldete Benutzer sieht
-  nur seine eigenen Gespräche. Gespräche älter als `[KI] ChatTage` (Vorgabe
-  30 Tage, Einstellungen → KI → Chatverlauf) löscht der Server selbst.
+  nur seine eigenen Gespräche. **Ohne Anmeldung** teilen sich alle Nutzer
+  eines Zugangswegs (dieser Rechner, Token, offenes Netz) einen Verlauf –
+  und können den KI-Server mit dem Schlüssel des Betriebs nutzen.
+  Gespräche, die seit `[KI] ChatTage` Tagen (Vorgabe 30, Einstellungen → KI
+  → Chatverlauf) nicht geändert wurden, löscht der Server selbst; dazu
+  gelten Obergrenzen (200 Gespräche je Benutzer, 200 MB je Datei).
   ElagER behandelt den Chatverlauf nicht als Buchführungsunterlage; ob er
   für Ihren Betrieb aufzubewahren ist: **vom Steuerberater prüfen**.
 - **„Belege per KI lesen“** (2.6) nutzt dieselben Server: Scans von
@@ -1099,13 +1121,18 @@ der GoBD (wer bucht, was bleibt nachvollziehbar) und des Datenschutzes
 - **Was das Haus verlässt:** Suchbegriffe und Bestell- bzw.
   Herstellernummern, dazu die Zugangsdaten an `api.digikey.com` bzw.
   `api.mouser.com`; keine Kunden-, Rechnungs- oder Buchhaltungsdaten.
+  „Als Angebot übernehmen“ bzw. „Übernehmen“ lädt Datenblatt und Foto von
+  den Adressen, die der Händler nennt (auch Server Dritter). Auch ein
+  externes KI-Programm kann über MCP (`supplier_lookup`) Abfragen auslösen.
 - **Wer schreibt:** Ein Lieferantenangebot entsteht oder ändert sich erst,
   wenn der Benutzer „Als Angebot übernehmen“ oder „Abgleichen“ klickt (Recht
   `bestellungen`; neues Bauteil `teile`). Nur der **nächtliche Abgleich**
   (`Abgleich`, ab Werk aus) aktualisiert Preis und Abfragedatum vorhandener
-  Händler-Angebote ohne Klick. Übernommen werden nur Preise in Euro.
+  Händler-Angebote ohne Klick, unter dem Benutzernamen „`<Händler>`-Abgleich“. Übernommen werden nur Preise in Euro.
   Angebotspreise buchen nichts, fließen aber in die Bewertung der
   Inventurliste (2.13).
+
+Offene Punkte dazu: L20, L21 (KI) und L22 (Händler) in Abschnitt 6.
 
 **Ihre Angaben:**
 
@@ -1210,18 +1237,22 @@ Datenbank und Ablage zusammen herunterlädt, ist geplant, aber noch nicht
 vorhanden.
 
 **Sicherungskopien der `elager.ini`:** Speichert ElagER seine
-Einstellungsdatei, behält es die vorige Fassung als Kopie mit Zeitstempel,
-je Datei die letzten 10. Beim Server-Paket liegen die Kopien in
-`/var/backups/elager/ini` (Eigentümer `elager`, nur für ihn lesbar),
-**außerhalb der DocRoot**; liegt der Sicherungsordner in einem freigegebenen
+Einstellungsdatei und ist ihr Ordner schreibbar, bleibt die vorige Fassung
+als `<Name>.bak` daneben. Ist nur die Datei, nicht ihr Ordner schreibbar –
+so beim Server-Paket mit `/etc/elager` –, schreibt ElagER an Ort und Stelle
+und legt die vorige Fassung mit Zeitstempel in einen Sicherungsordner, je
+Datei die letzten 10; beim Server-Paket ist das `/var/backups/elager/ini`
+(Eigentümer `elager`, nur für ihn lesbar), **außerhalb der DocRoot**. Beim
+Eintragen eines Passworts entsteht keine Kopie; liegt der Sicherungsordner in einem freigegebenen
 Ordner, lehnt ElagER das Speichern ab. Die Kopien enthalten Zugangsdaten
 (Mail, KI, Händler) und ersetzen keine Sicherung der Konfiguration.
 Sicherungen aus älteren Versionen unter
 `/var/lib/elager/.local/state/elager/backup` löscht ElagER nicht; sie sind
 nach Prüfung von Hand zu entfernen.
 
-Der Chatverlauf der KI (`/var/cache/elager/chat.sqlite`) ist ein
-Zwischenspeicher und muss für die Buchführung nicht gesichert werden.
+Den Chatverlauf der KI (`/var/cache/elager/chat.sqlite`) sichert ElagER
+nicht mit; ob er aufzubewahren und zu sichern ist, siehe 3.8 (**vom
+Steuerberater prüfen**).
 
 **Ihre Angaben:**
 
@@ -1319,7 +1350,7 @@ nachgewiesen wird (GoBD Rz. 100–102).
 | SHA-256 der Dateien | Veränderung von Rechnungs-PDFs wird beim Abruf erkannt |
 | Festschreibung | keine Buchung in abgeschlossene Monate |
 | Rechte und Anmeldung | Buchhaltung nur mit Recht `einstellungen` (Ausnahme Wareneingang, siehe 4.2) |
-| KI nur mit Bestätigung | buchende, ausstellende, freigebende und versendende KI-Werkzeuge nur mit `confirm: true`, nie Festschreiben |
+| KI nur mit Bestätigung | buchende, ausstellende, freigebende und versendende KI-Werkzeuge nur mit `confirm: true`, nie Festschreiben – außer Einlagern (`receive_order`, bucht WE/RE ohne Bestätigung, siehe L14) |
 | Bankabgleich | Kontoauszug nicht doppelt einlesbar, Duplikate gemeldet, Buchung nur nach Bestätigung, Saldenabgleich gegen das Journal |
 | WE/RE-Verrechnung | Wareneingang ohne Rechnung bleibt sichtbar offen (Liste mit Alter), doppelte Buchung je Lagerbewegung abgewiesen |
 | Kontenrahmen | bebuchte Konten nur deaktivierbar; Typwechsel bebuchter Konten nur nach Rückfrage; Zuordnung auf deaktivierte oder unpassende Konten abgewiesen; Import und Abgleich erst mit Vorschau; Schutz vor Formeln in CSV-Dateien |
@@ -1372,14 +1403,14 @@ leistet. Jede Zeile braucht eine Regelung des Betriebs.
 | L11 | Keine Löschfunktion nach Fristablauf | [[Löschkonzept, frühestens nach Fristende]] |
 | L12 | Regelbesteuerung: keine Vorsteuerbuchung (Eingangsbelege werden abgewiesen), keine USt-Voranmeldung | [[entfällt bei § 19 UStG / anderes Verfahren]] |
 | L13 | Keine Bilanz, kein Jahresabschluss, kein Lohn; Anlagenverzeichnis nur mit der AfA-Art „digitales Wirtschaftsgut, 1 Jahr“ (keine lineare AfA); Anlagenverzeichnis ohne eigene Sperr-Trigger (3.4) | [[Steuerberatung / andere Software; Anlagen mit linearer AfA bei …]] |
-| L14 | Über die KI-Schnittstelle (MCP) schreiben einige Werkzeuge ohne Bestätigung: Rechnungs-, Angebots-, AB- und Bestellentwürfe (`create_invoice`, `update_invoice_draft` u. a.), Betriebsdaten (`set_company`), eigene Bankkonten (`set_bank_account`), Adressen (`create_address`), Import der Kontenzuordnung (`import_accounts`) und Einlagern (`receive_order`). Einlagern bucht Wareneingang an WE/RE im Journal und braucht nur das Recht `bestand`, nicht das Buchhaltungsrecht | [[`--ai-readonly` / KI nur unter Aufsicht; wer einlagern darf; Durchsicht Betriebsdaten und „WE ohne Rechnung“, 5]] |
+| L14 | Über die KI-Schnittstelle (MCP) schreiben einige Werkzeuge ohne Bestätigung: Rechnungs-, Angebots-, AB- und Bestellentwürfe (`create_invoice`, `update_invoice_draft` u. a.), Betriebsdaten (`set_company`), eigene Bankkonten (`set_bank_account`), Adressen (`create_address`, `update_address`), Lieferantenangebote und Einlagern (`receive_order`). Einlagern bucht Wareneingang an WE/RE im Journal und braucht nur das Recht `bestand`, nicht das Buchhaltungsrecht | [[`--ai-readonly` / KI nur unter Aufsicht; wer einlagern darf; Durchsicht Betriebsdaten und „WE ohne Rechnung“, 5]] |
 | L15 | DATEV-Format ohne Spezifikation umgesetzt, Import noch nicht geprüft | [[Prüfung durch Steuerberatung, Anlage A9]] |
 | L16 | Zeilen der Anlage EÜR nur nach Bezeichnung; Kontennummern einzelner Buchungsfälle „Steuerberater prüft“ | [[Abstimmung mit Steuerberatung, Anlage A3]] |
 | L17 | Zeitstempel kommen von der Uhr von Server und Datenbank | [[Zeitsynchronisation (NTP) auf beiden]] |
 | L18 | Direkter Zugriff auf die Datenbank (EleLa, Datenbankwerkzeuge) umgeht die Rechteprüfung von ElagER (die Sperr-Trigger gelten weiter) | [[Datenbank-Zugangsdaten nur für …]] |
 | L19 | Keine Ausstellung von XRechnung für öffentliche Auftraggeber | [[entfällt / anderes Verfahren]] |
 | L20 | „Belege per KI lesen“ (falls eingeschaltet) schickt Scans an einen KI-Server, bei der Claude API an Anthropic (Cloud); dessen Ergebnis ist nur ein Vorschlag | [[ausgeschaltet / nur lokaler Server …; Belege werden immer vom Menschen geprüft]] |
-| L21 | „KI fragen“ schickt Text, Kamerabild und gelesene Lagerdaten an den gewählten KI-Server, bei der Claude API an Anthropic (Cloud); ElagER kann nicht verhindern, dass Benutzer personenbezogene Daten eintippen | [[nur lokaler Server / Auftragsverarbeitung mit …; Regel für Benutzer; Anlage A17]] |
+| L21 | „KI fragen“ schickt Text, Kamerabild und gelesene Lagerdaten – über die Suche auch Namen von Kunden und Lieferanten – an den gewählten KI-Server, bei der Claude API an Anthropic (Cloud); ElagER kann nicht verhindern, dass Benutzer personenbezogene Daten eintippen; ohne Anmeldung teilen sich alle Nutzer eines Zugangswegs Chatverlauf und KI-Zugang | [[nur lokaler Server / Auftragsverarbeitung mit …; Regel für Benutzer; Anlage A17]] |
 | L22 | Händler-Schnittstellen senden Suchbegriffe und Bestellnummern an DigiKey bzw. Mouser; der nächtliche Abgleich (falls an) ändert Angebotspreise ohne Klick | [[aus / an, Durchsicht …]] |
 | L23 | Keine Anzahlungsrechnung an Kunden: eine Anzahlung aus der Auftragsbestätigung wird nur als Minusposition der Schlussrechnung abgezogen | [[Anzahlungen nicht vereinbaren / Rechnung und Buchung nach Absprache mit Steuerberatung]] |
 | L24 | Inventurliste: ElagER speichert nur den Hash, nicht die Datei; die Werte sind Vergleichswerte aus Angeboten und Einkaufspreisen, keine steuerliche Bewertung | [[Ablage der Datei; Bewertung mit Steuerberatung]] |
@@ -1401,9 +1432,9 @@ leistet. Jede Zeile braucht eine Regelung des Betriebs.
 | A9 | Prüfergebnis des ersten DATEV-Imports | [[ ]] | [[…]] |
 | A10 | Bildschirmfoto Mailkonto „Eingangsrechnungen“ (ohne Passwort) | [[ ]] | [[…]] |
 | A11 | Liste der festgeschriebenen Perioden (Verkauf → Buchhaltung → Perioden) | [[ ]] | [[…]] |
-| A14 | Saldenabgleich der Bankkonten zum Jahresende (Bankabgleich) | [[ ]] | [[…]] |
 | A12 | Kassenbuch-Regelung (falls Bargeschäfte) | [[ ]] | [[…]] |
 | A13 | ElagER-Dokumentation der eingesetzten Version: `docs/BUCHHALTUNG.md`, `docs/ANGEBOT-RECHNUNG.md`, `Changelog.md`, Handbuch | [[ ]] | [[…]] |
+| A14 | Saldenabgleich der Bankkonten zum Jahresende (Bankabgleich) | [[ ]] | [[…]] |
 | A15 | Anlagenverzeichnis zum Jahresende (Buchhaltung → Anlagen), mit gebuchter AfA und Abgängen | [[ ]] | [[…]] |
 | A16 | Inventurliste zum Stichtag (Datei) und Auszug aus dem Exportprotokoll mit SHA-256 | [[ ]] | [[…]] |
 | A17 | Einstellungen KI und Händler (Bildschirmfoto ohne Schlüssel), Vertrag zur Auftragsverarbeitung mit Cloud-Anbietern | [[ ]] | [[…]] |
