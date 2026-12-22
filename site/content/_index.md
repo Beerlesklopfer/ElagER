@@ -27,6 +27,8 @@ einleitung2: |
 
 ### Debian und Ubuntu (apt) {#debian-und-ubuntu-apt}
 
+**Linux-Systeme:** Die Linux-Pakete (`.deb`, `.rpm`, `.tar.gz`) brauchen glibc 2.36 oder neuer, das älteste unterstützte System ist Debian 12 (bookworm). Sie laufen also auf Debian 12 und 13, Ubuntu 24.04 und neuer, Fedora 37 und neuer sowie RHEL, AlmaLinux und Rocky Linux 10; nicht auf RHEL 9 oder Ubuntu 22.04. Die Linux-Pakete von 0.5.0 brauchen versehentlich glibc 2.43 und lassen sich deshalb auf Debian 12/13, Ubuntu 24.04 und RHEL 10 weder installieren noch starten; ab 0.5.1 gilt wieder glibc 2.36.
+
 Paketquelle mit signierten Paketen. Den Schlüssel nach `/etc/apt/keyrings`, die Quelle als `.sources`-Datei eintragen:
 
 ```sh

@@ -4,6 +4,13 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-22 – Linux-Pakete laufen wieder auf Debian 12 und 13 (`fix/linux-glibc-debian12`)
+
+- **Fehler in 0.5.0:** Die Linux-Pakete des Release 0.5.0 (`elager-0.5.0-linux-x86_64.tar.gz`, `.deb`, `.rpm`, ebenso `elager-cli`) wurden auf `ubuntu-latest` gebaut und brauchen glibc 2.43 („libm.so.6: version `GLIBC_2.43' not found“); sie starten weder auf Debian 13 (glibc 2.41) noch auf Debian 12 oder Ubuntu 24.04. Behoben ist das erst mit einem neuen Release 0.5.1, das noch aussteht.
+- **Gebaut auf Debian 12:** Der Release-Workflow baut die Linux-Pakete jetzt im eigenen Workflow `.github/workflows/linux-packages.yml` in einem `debian:12`-Container (glibc 2.36, ältestes unterstütztes System). `deploy.sh` baut dort als root mit `ELAGER_BUILD_AS_ROOT=1`; die `Depends: libc6 (>= …)` der Debian-Pakete und die glibc-Anforderungen der RPMs ergeben sich wie bisher aus dem Programm und passen damit zu Debian 12.
+- **Prüfungen:** `.github/scripts/glibc-check.sh` lässt den Bau scheitern, wenn `elager` oder `elager-cli` ein Symbol neuer als `GLIBC_2.36` braucht. `.github/scripts/linux-smoke.sh` installiert beide `.deb` mit apt in frischen `debian:12`- und `debian:13`-Containern und prüft `elager --version`, `elager-cli --version`, `elager new-db` und MCP über stdio (`initialize`, `tools/list`). Ohne beide Prüfungen wird kein Release veröffentlicht; bei Pull Requests, die Paketierung, `deploy.sh` oder die Workflows ändern, laufen sie ebenfalls.
+- **Handbuch:** Installation nennt die unterstützten Linux-Systeme (Debian 12+, Ubuntu 24.04+, Fedora 37+, RHEL/AlmaLinux/Rocky Linux 10; nicht RHEL 9 und Ubuntu 22.04), die Startseite (deutsch und englisch) dasselbe kurz.
+
 ### 2026-12-22 – Reservierungen beim Bauteil und im Lager (`feat/reservierung-sichtbar`)
 
 - **Sichtbar beim Bauteil:** Was bestätigte Auftragsbestätigungen reservieren (seit #224 nur im Abschnitt „Material“ der AB zu sehen), zeigt der Reiter Varianten je Variante unter „Verfügbar“: **reserviert** und **frei** (verfügbarer Bestand minus offene Reservierungen, rot bei mehr reserviert als da) und die ABs mit Nummer (Link), Kunde und Stückzahl. Die Bauteilliste nennt „reserviert …“ unter dem Bestand, das Lager „reserviert … · frei …“ unter der Menge eines Platzes (ganze Variante, ABs im Tooltip). Es wird weiterhin nichts gebucht, EleLas `MengeRes` bleibt unberührt; keine DDL-Änderung.

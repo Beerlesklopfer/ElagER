@@ -10,6 +10,16 @@ Dieses Kapitel richtet einen zentralen ElagER-Server hinter nginx ein und danach
 
 > **Nie zuerst auf der Produktivdatenbank ausprobieren.** Erst eine Kopie der Datenbank nehmen, ElagER damit kennenlernen und dann umstellen.
 
+## Unterstützte Linux-Systeme
+
+| System | Pakete | ab |
+|---|---|---|
+| Debian, Ubuntu | `elager`, `elager-cli` (`.deb`, apt) | Debian 12 (bookworm), Ubuntu 24.04 |
+| Fedora, RHEL und Verwandte | `elager`, `elager-cli` (`.rpm`, dnf) | Fedora 37, RHEL/AlmaLinux/Rocky Linux 10 |
+| andere Linux-Systeme (x86_64) | `.tar.gz` | glibc 2.36 |
+
+Maßgeblich unter Linux ist die C-Bibliothek: Die Programme werden auf Debian 12 gebaut und brauchen glibc 2.36 oder neuer (`ldd --version` zeigt die eigene). RHEL 9 (glibc 2.34) und Ubuntu 22.04 (2.35) sind deshalb zu alt. Ausnahme: Die Linux-Pakete des Release 0.5.0 wurden versehentlich gegen glibc 2.43 gebaut: Die Pakete lassen sich auf Debian 12/13 und Ubuntu 24.04 nicht installieren (Abhängigkeit `libc6 (>= 2.43)`), das Archiv startet dort mit der Meldung `version 'GLIBC_2.43' not found` nicht; ab 0.5.1 gilt wieder die Tabelle.
+
 ## Einzelplatz
 
 Unter Windows das Installationsprogramm `elager-<version>-windows-x86_64-setup.exe` benutzen, unter Linux das Archiv oder das Paket `elager`. Die Schritte stehen auf der Startseite unter [Installation]({{< relref "/_index.md#installation" >}}).
