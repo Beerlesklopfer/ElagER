@@ -12,7 +12,8 @@
 #    release v<version> (file names with ".git<N>.<hash>", SHA256SUMS-main);
 #    earlier main builds of that release are removed, the tag's own assets
 #    stay. Without that release the run fails (no tag or release is created).
-# Packages:
+# Packages (Linux: built in debian:12, .github/workflows/linux-packages.yml;
+# they need glibc 2.36 at most and are smoke-tested in debian:12 and 13):
 #   elager-<v>-linux-x86_64.tar.gz, elager_<v>_amd64.deb, elager-<v>-1.x86_64.rpm,
 #   elager-cli-<v>-linux-x86_64.tar.gz, elager-cli_<v>_amd64.deb, elager-cli-<v>-1.x86_64.rpm,
 #   elager-<v>-windows-x86_64-setup.exe, elager-<v>-windows-x86_64.zip,
@@ -161,47 +162,16 @@ jobs:
           path: frontend/dist
           if-no-files-found: error
 
+  # built in debian:12 (glibc 2.36, the oldest supported base), glibc check
+  # and smoke test of the .deb in debian:12 and debian:13; artifact "linux"
   linux:
     name: Linux (tar.gz, deb, rpm)
     needs: check
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      FILEVER: ${{ needs.check.outputs.filever }}
-      # deploy.sh and build.rs append it to the version
-      ELAGER_VERSION_SUFFIX: ${{ needs.check.outputs.suffix }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      # wasm32: the code reader of the camera window; deploy.sh installs wasm-bindgen-cli
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-11
-        with:
-          toolchain: stable
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: rpmbuild installieren
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm
-      # same packages as a local ./deploy.sh --no-install (builds the GUI too)
-      - name: deploy.sh --no-install
-        run: ./deploy.sh --no-install
-      - name: RPM aus den Debian-Paketen
-        run: |
-          packaging/rpm/build-rpm.sh "dist/elager_${FILEVER}_amd64.deb" dist
-          packaging/rpm/build-rpm.sh "dist/elager-cli_${FILEVER}_amd64.deb" dist
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux
-          path: |
-            dist/*.tar.gz
-            dist/*.deb
-            dist/*.rpm
-          if-no-files-found: error
+    uses: ./.github/workflows/linux-packages.yml
+    with:
+      suffix: ${{ needs.check.outputs.suffix }}
+    permissions:
+      contents: read
 
   windows:
     name: Windows (Setup, zip)

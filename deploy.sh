@@ -94,7 +94,10 @@ if [[ $install -eq 0 && ($run -eq 1 || $rerun -eq 1) ]]; then
 fi
 # Building as root (sudo ./deploy.sh) uses root's Rust toolchain and leaves
 # root-owned files in frontend/ and target/; sudo is only needed for installing.
-if [[ $build -eq 1 && $EUID -eq 0 ]]; then
+# ELAGER_BUILD_AS_ROOT=1: building in a throwaway container as root (the
+# release workflow builds the Linux packages in debian:12, see
+# .github/workflows/linux-packages.yml).
+if [[ $build -eq 1 && $EUID -eq 0 && ${ELAGER_BUILD_AS_ROOT:-} != 1 ]]; then
     die "nicht mit sudo bzw. als root starten: gebaut wird als normaler Benutzer, sudo fragt das Skript nur zum Installieren selbst ab (nur --install-only darf als root laufen)"
 fi
 
