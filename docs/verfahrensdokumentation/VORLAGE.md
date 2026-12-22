@@ -8,7 +8,7 @@
 
 Stand der Vorlage: 22.12.2026, beschreibt ElagER 0.5 (Release 0.5.0 vom
 21.12.2026 und Entwicklungszweig `development` bis 22.12.2026,
-Datenbank-Erweiterung DDL v52). Was sich gegenüber der Fassung vom
+Datenbank-Erweiterung DDL v53). Was sich gegenüber der Fassung vom
 19.12.2026 (DDL v45) geändert hat, steht in
 [„Was seit der letzten Fassung dazukam“](#was-seit-der-letzten-fassung-dazukam).
 Rechtsstand: siehe [Abschnitt 9 „Quellen“](#9-quellen).
@@ -50,7 +50,7 @@ dieser Gliederung und ergänzt sie um Elemente der Muster von AWV
   KI lesen“). Nutzen Sie sie nicht, streichen Sie den Absatz.
 
 **Versionsstand.** Die Vorlage beschreibt den Entwicklungsstand vom
-22.12.2026 (DDL v52). Ältere Versionen haben manche Funktionen noch nicht
+22.12.2026 (DDL v53). Ältere Versionen haben manche Funktionen noch nicht
 (z. B. Bankabgleich, WE/RE-Verrechnung, `elager db backup`, Anlagenverzeichnis,
 Vorkasse, Auftragsbestätigungen an Kunden); das Release 0.5.0 vom 21.12.2026
 hat noch keine Händler-Schnittstellen und kein Exportprotokoll der
@@ -88,6 +88,7 @@ Zeile, die Sie nutzen, gehört als eigene Zeile in Ihre
 | 22.12.2026 | – | 1.6, 2.6, 3.7, 3.8, 5, L20, L21, A17 | KI: „KI fragen“ im Kamerafenster (auch Claude API von Anthropic), Chatverlauf in eigener Datei, „Belege per KI lesen“ auch über Claude |
 | 22.12.2026 | – | 1.6, 3.8, L22 | Händler-Schnittstellen DigiKey und Mouser (Preis- und Produktabfrage) |
 | 22.12.2026 | – | 3.7, L7, L14 | Lücken nachgeführt: Sicherung ohne Ablage, KI-Werkzeuge ohne Bestätigung |
+| 22.12.2026 | v53 | 2.6, 2.6.4, 2.7, 3.3–3.6, 4.6, 5 | Nachweise an freigegebenen Belegen nachreichen (N1, N2 … mit SHA-256, nur anfügen, nie ersetzen oder löschen, falsche nur als ungültig markieren) |
 | 22.12.2026 | – | 2.6.3, 3.7, 4.2, 5, L14 | Lücke L14 geschlossen: KI schreibt Entwürfe, Betriebsdaten, eigene Bankkonten, Adressen, Lieferantenangebote und das Einlagern nur mit Bestätigung (sonst Vorschau); Einlagern mit WE/RE-Buchung über die KI braucht bei genanntem Benutzer das Recht `einstellungen` |
 
 ---
@@ -581,6 +582,8 @@ Ablage der Originale.
 - **Fehler:** ein noch nicht freigegebener Beleg wird „verworfen“ (bleibt mit
   Nummer erhalten); ein freigegebener wird storniert (Gegenbuchung, Status
   „storniert“), nie gelöscht.
+- **Nachweise nachreichen** (ab DDL v53): auch an einen freigegebenen Beleg
+  lassen sich weitere Dateien anfügen, ohne ihn zu ändern (siehe 2.6.4).
 - **Regelbesteuerung:** Die Freigabe lehnt Eingangsbelege derzeit ab, weil
   ElagER noch keine Vorsteuer bucht (**Lücke**).
 
@@ -653,6 +656,46 @@ Recht `einstellungen` (siehe 3.7, 4.2, L14).
 **Ihre Angaben:** Wer lagert ein: [[…]]; Durchsicht „WE ohne Rechnung“:
 [[wer, wie oft]]
 
+#### 2.6.4 Nachweise nachreichen
+
+**Was zu beschreiben ist:** Wie Unterlagen, die erst nach der Buchung
+eintreffen, dem Beleg zugeordnet werden, ohne den gebuchten Beleg zu
+verändern.
+
+**ElagER** (ab DDL v53):
+
+- An einen Eingangs-, Eigen- oder Einlagebeleg mit Status „neu“ **oder
+  „freigegeben“** lassen sich **Nachweise** anfügen – z. B. die
+  Originalrechnung, die erst nach einem Eigenbeleg kam, ein unterschriebener
+  Scan, ein Lieferschein. Knopf „Nachweis nachreichen“ im Beleg, REST
+  `POST /api/sales/incoming/{id}/proofs`, KI-Werkzeug `add_receipt_proof`
+  (nur mit Bestätigung, vorher Vorschau mit Nummer und SHA-256).
+- Jeder Nachweis bekommt eine **laufende Nummer je Beleg** (N1, N2 …), den
+  **SHA-256** der Datei, Dateiname, Dateityp, Größe, Zeitpunkt, Benutzer und
+  eine optionale Bemerkung (z. B. „Datum auf Rechnung 16.03., Beleg 13.03.“).
+  Die Datei liegt als BLOB in der Datenbank (`elager_eingangsbeleg_anhang`),
+  das Anfügen steht im Änderungsprotokoll `elager_audit` (Zeile mit dem
+  unveränderlichen Hash) und im Server-Log mit dem Hash.
+- **Buchung, Betrag, Status und Datei des Belegs** (auch das erzeugte PDF
+  eines Eigen- oder Einlagebelegs) **bleiben unverändert**; es wird nichts
+  gebucht oder umgebucht.
+- **Nur anfügen, nie austauschen:** Kein Nachweis und kein Anhang eines
+  Belegs lässt sich ersetzen, ändern oder löschen – weder in der Oberfläche
+  noch über REST oder die KI; die Datenbank-Trigger lehnen es auf allen drei
+  Datenbanken ab (siehe 3.4). Ein **falscher Nachweis** wird nur mit Grund
+  **als ungültig markiert** (einmal, mit Zeitpunkt und Benutzer, im
+  Änderungsprotokoll); die Datei bleibt und wird durchgestrichen mit dem
+  Grund angezeigt.
+- An einen **stornierten** oder **verworfenen** Beleg nimmt ElagER keine
+  Nachweise mehr an.
+- Recht: wie das Freigeben `einstellungen` (Buchhaltung).
+
+**Ihre Angaben:**
+
+- Welche Unterlagen nachgereicht werden: [[z. B. Originalrechnung nach
+  Eigenbeleg, unterschriebener Eigenbeleg, Lieferschein]]
+- Wer nachreicht und wer einen Nachweis als ungültig markieren darf: [[…]]
+
 ### 2.7 Eigenbeleg, Einlagebeleg, privat bezahlte Ausgaben
 
 **ElagER:**
@@ -668,11 +711,14 @@ Recht `einstellungen` (siehe 3.7, 4.2, L14).
   löschbar); eine Buchung Aufwand an Privateinlagen.
 - Was das PDF zeigt, bleibt fest; bei einem Fehler wird der Beleg verworfen
   und neu erstellt.
+- Kommt nach der Freigabe der Originalbeleg doch noch (oder der
+  unterschriebene Eigenbeleg), wird er als **Nachweis** nachgereicht
+  (siehe 2.6.4); der Eigenbeleg und seine Buchung bleiben, wie sie sind.
 
 **Ihre Angaben:**
 
 - Eigenbelege werden ausgedruckt, unterschrieben und [[im Ordner … abgelegt /
-  unterschrieben eingescannt und als Anhang nachgereicht]].
+  unterschrieben eingescannt und als Nachweis nachgereicht]].
 - Bewertung von Sacheinlagen: [[mit Steuerberatung abgestimmt am …]]
 
 ### 2.8 Manuelle Buchungen, Korrekturen und Storno
@@ -901,7 +947,7 @@ zurückgestuft.
 | `elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand` | Bestellungen an Lieferanten |
 | `elager_auftragsbestaetigung` (`_pos`, `_anhang`) | Auftragsbestätigungen von Lieferanten mit PDF (BLOB) und SHA-256 |
 | `elager_beleg_bearbeiter` | Sachbearbeiter eines Belegs als unveränderliche Momentaufnahme |
-| `elager_eingangsbeleg`, `elager_eingangsbeleg_anhang` | Eingangs-, Eigen- und Einlagebelege mit Datei (BLOB) und SHA-256 |
+| `elager_eingangsbeleg`, `elager_eingangsbeleg_anhang` | Eingangs-, Eigen- und Einlagebelege mit Datei (BLOB) und SHA-256; Anhänge und nachgereichte Nachweise (N1, N2 …, ab v53) mit SHA-256, Größe, Zeitpunkt, Benutzer, Bemerkung und Ungültig-Vermerk |
 | `elager_eingang_mail` | Abrufprotokoll der Eingangsrechnungs-Mails |
 | `elager_kreditor` | Kreditorennummern |
 | `elager_buchung` | Buchungsjournal (mit Verweis auf die Lagerbewegung bei Wareneingängen) |
@@ -940,6 +986,7 @@ PostgreSQL, `TRUNCATE`). Sie gelten also auch für Zugriffe am Programm vorbei.
 | Festschreibung (`elager_periode`) | nur einfügen, lückenlos vorwärts; nie zurücknehmen |
 | Eingangsbeleg | Datei und Herkunft ab Erfassung fest; ab Freigabe alles fest; nie löschen |
 | Anhänge zu Eigen-/Einlagebelegen | nur an neue Belege, nie ändern oder löschen |
+| Nachweise zu Eingangsbelegen (ab v53) | an neue und freigegebene Belege (nicht an stornierte oder verworfene), nur anfügen; nie ersetzen, ändern oder löschen; einzige Änderung: einmal als ungültig markieren, nur mit Zeitpunkt und Grund |
 | Versandprotokolle | nur anhängen |
 | Kontoauszug (`elager_kontoauszug`) | Datei nie ändern oder löschen, nicht zweimal einlesen |
 | Wareneingangsbuchung | je Lagerbewegung höchstens eine; Rücknahmen nur anfügen |
@@ -981,9 +1028,10 @@ werden können, siehe 4.4).
 - **Versendete Bestellungen:** ebenso unter `bestellungen/<Jahr>/`.
 - **Auftragsbestätigungen an Kunden:** PDF unter
   `auftragsbestaetigungen/<Jahr>/<Nummer>.pdf`, SHA-256 in `elager_kundenab`.
-- **Eingangsbelege und Anhänge, Kontoauszüge, Auftragsbestätigungen von
-  Lieferanten, Belege zu Anlagenabgängen:** in der Datenbank (BLOB) mit
-  SHA-256.
+- **Eingangsbelege, Anhänge und nachgereichte Nachweise, Kontoauszüge,
+  Auftragsbestätigungen von Lieferanten, Belege zu Anlagenabgängen:** in der
+  Datenbank (BLOB) mit SHA-256. Der Beleg zeigt bei jedem Nachweis den
+  SHA-256 (kurz, mit Knopf zum Kopieren).
 - **Inventurlisten:** ElagER speichert nur den SHA-256 der gelieferten Datei
   im Exportprotokoll; die Datei legt der Betrieb ab.
 - **Lücke:** Eine regelmäßige Gesamtprüfung aller Rechnungsdateien gegen ihre
@@ -1012,7 +1060,9 @@ werden können, siehe 4.4).
   Bestellungen, Auftragsbestätigungen an Kunden), Abrufprotokoll der
   Eingangsmails, Erfassungs- und Freigabe-Zeitpunkt und -Benutzer am Beleg,
   Festschreibung mit Zeitpunkt und Benutzer, Exportprotokoll der
-  Inventurlisten (`elager_inventur_export`, mit SHA-256).
+  Inventurlisten (`elager_inventur_export`, mit SHA-256), nachgereichte
+  Nachweise mit Zeitpunkt, Benutzer, SHA-256 und gegebenenfalls
+  Ungültig-Vermerk (Zeitpunkt, Benutzer, Grund).
 - **Kein Buchführungsprotokoll** ist der Chatverlauf der KI (eigene Datei,
   wird nach der eingestellten Zahl von Tagen gelöscht, siehe 3.8).
 - **Server-Log** (Pfad mit `--log`, sonst je Betriebssystem, unter Linux
@@ -1042,7 +1092,10 @@ werden können, siehe 4.4).
   (`create_address`, `update_address`), Lieferantenangebote
   (`add_supplier_offer`, `update_supplier_offer`, `delete_supplier_offer`)
   und das Einlagern (`receive_order`, bucht den Wareneingang an WE/RE,
-  siehe 2.6.3). Ohne Bestätigung schreiben diese Werkzeuge nichts und
+  siehe 2.6.3); ab DDL v53 auch das Nachreichen von Nachweisen
+  (`add_receipt_proof`) und ihre Ungültig-Markierung
+  (`mark_receipt_proof_invalid`, siehe 2.6.4). Ein Werkzeug, das Anhänge
+  oder Nachweise ersetzt oder löscht, gibt es nicht. Ohne Bestätigung schreiben diese Werkzeuge nichts und
   liefern eine Vorschau dessen, was sie täten – beim Einlagern mit der
   WE/RE-Buchung, die entstünde. Nennt das KI-Programm einen Benutzer
   (`--user`) und ist die Anmeldung eingeschaltet, braucht ein Einlagern mit
@@ -1332,8 +1385,13 @@ gewährt (§ 147 Abs. 6 AO, GoBD Rz. 158 ff.).
   **vom Steuerberater prüfen**.
 - **Z3 (Datenüberlassung):** ElagER liefert den DATEV-Buchungsstapel, die
   Debitoren/Kreditoren, die EÜR als CSV und jede Beleg-Datei einzeln
-  (Rechnungs-PDF mit XML, Eingangsbeleg im Empfangsformat, eingelesener
-  Kontoauszug, Beleg eines Anlagenabgangs). Inventurlisten gibt es als
+  (Rechnungs-PDF mit XML, Eingangsbeleg im Empfangsformat, Anhänge und
+  nachgereichte Nachweise, eingelesener Kontoauszug, Beleg eines
+  Anlagenabgangs). Zu jedem Eingangsbeleg listet ElagER Anhänge und
+  Nachweise mit Nummer, Dateiname, Größe und SHA-256 (Oberfläche, REST
+  `GET /api/sales/incoming/{id}`, KI `get_incoming_document`), ungültig
+  markierte mit Grund. Der DATEV-Export enthält keine Belegdateien.
+  Inventurlisten gibt es als
   XLSX, CSV und JSON. `elager db backup` liefert alle Tabellen als CSV mit
   Schema.
   **Lücke:** Einen Export nach dem „Beschreibungsstandard für die
@@ -1382,6 +1440,7 @@ nachgewiesen wird (GoBD Rz. 100–102).
 | Anlagen | AfA je Anlage und Jahr nur einmal, nie automatisch; zweiter Abgang abgewiesen; Beleg mit gebuchter AfA erst nach deren Storno stornierbar |
 | Auftragsbestätigung | Abweichungen vom Angebot markiert; nach dem Bestätigen gesperrt |
 | Inventurliste | jeder Download mit SHA-256 protokolliert, Protokoll nur anfügbar |
+| Nachweise nachreichen | an freigegebene Belege nur anfügen (Nummer N…, SHA-256, Zeitpunkt, Benutzer); nie ersetzen oder löschen (Trigger); falsche nur mit Grund als ungültig markieren; Buchung und Beleg bleiben unverändert; über die KI nur mit Bestätigung |
 | KI-Chat | KI schlägt nur vor; Buchung erst nach Klick des Benutzers mit seinen Rechten, jede Karte nur einmal |
 | Händler-Schnittstellen | nur Euro-Preise, mehrdeutige Preisangaben werden verworfen statt geraten |
 
@@ -1409,7 +1468,7 @@ nachgewiesen wird (GoBD Rz. 100–102).
 
 ## 6. Lücken und organisatorische Regelungen
 
-Was ElagER (Stand 22.12.2026, `development`, DDL v52) nicht oder nicht vollständig
+Was ElagER (Stand 22.12.2026, `development`, DDL v53) nicht oder nicht vollständig
 leistet. Jede Zeile braucht eine Regelung des Betriebs.
 
 | Nr. | Lücke | Regelung des Betriebs |

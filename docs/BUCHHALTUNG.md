@@ -708,7 +708,55 @@ Anhang, höchstens 20 je Beleg und 40 MB zusammen, eine `.pdf` muss mit `%PDF`
 beginnen, dieselbe Datei nicht zweimal. Das gerenderte Beleg-PDF bleibt
 unverändert. Entfernen eines Anhangs gibt es bewusst nicht (der Sperr-Trigger
 verbietet Löschen, und es entstünden Nummernlücken): ein falscher Beleg wird
-verworfen und neu erstellt.
+verworfen und neu erstellt. Nach der Freigabe: Nachweise (nächster Abschnitt).
+
+### Nachweise an freigegebenen Belegen (v53, Nutzer 21./22.12.2026)
+
+Unterlagen, die erst nach der Buchung kommen (Originalrechnung nach einem
+Eigenbeleg, unterschriebener Scan, Lieferschein), werden als **Nachweis** an
+den Beleg gehängt – an jeden Eingangs-, Eigen- oder Einlagebeleg mit Status
+`neu` oder `freigegeben`, nicht an `storniert` oder `verworfen`.
+
+- **Speicherung:** in `elager_eingangsbeleg_anhang` wie die Anhänge (BLOB),
+  mit `Nachweis_Nr` (laufend je Beleg, angezeigt als N1, N2 …; NULL = gewöhnlicher
+  Anhang), `Nr` (Anhangnummer, Download über
+  `GET /api/sales/incoming/{id}/attachments/{nr}`), `Datei_SHA256`,
+  `Datei_Name`, `Datei_Typ`, `Groesse`, `Erfasst_Am`, `Erfasst_Von` und
+  optional `Bemerkung` (≤ 500 Zeichen). Eindeutig je
+  `Eingangsbeleg_ID`+`Nachweis_Nr`. Höchstens 20 Nachweise je Beleg, 20 MB je
+  Datei; eine `.pdf` muss mit `%PDF` beginnen; dieselbe Datei (SHA-256) wie
+  die Belegdatei, ein Anhang oder ein anderer Nachweis wird abgelehnt.
+- **Nichts am Beleg ändert sich:** Status, Betrag, Buchungen, Belegdatei (auch
+  das PDF eines Eigen-/Einlagebelegs) bleiben; die Zeile von
+  `elager_eingangsbeleg` wird nicht angefasst.
+- **Nur anfügen:** Die Sperr-Trigger (`elager_eingangsbeleg_anhang_lock_*`,
+  SQLite, PostgreSQL, MySQL/MariaDB) erlauben INSERT eines gewöhnlichen
+  Anhangs nur bei `neu`, eines Nachweises bei `neu` oder `freigegeben` und
+  nie mit Ungültig-Vermerk; kein DELETE; kein UPDATE außer dem einmaligen
+  Setzen von `Ungueltig_Am`, `Ungueltig_Von`, `Ungueltig_Grund` an einem
+  Nachweis (Zeitpunkt und nicht leerer Grund Pflicht, danach fest). Es gibt
+  keinen REST-Aufruf, kein MCP-Werkzeug und keinen Knopf zum Ersetzen oder
+  Löschen.
+- **Protokoll:** INSERT und Ungültig-Vermerk stehen in `elager_audit`
+  (Tabelle, Zeile, Benutzer, Zeit; die Zeile trägt den Hash), das Server-Log
+  nennt Beleg, Nummer, Dateiname, Größe und SHA-256.
+- **REST:** `POST /api/sales/incoming/{id}/proofs` (Multipart: `nachweis` =
+  eine Datei, `bemerkung`, `confirm=true`),
+  `POST /api/sales/incoming/{id}/proofs/{n}/invalid` (`{"grund", "confirm": true}`);
+  Recht `einstellungen` wie die Freigabe. `GET /api/sales/incoming/{id}`
+  liefert `nachweise` (Nummer, Datei, SHA-256, Größe, Zeit, Benutzer,
+  Bemerkung, `gueltig`, Ungültig-Vermerk); `anhaenge` enthält nur noch die
+  gewöhnlichen Anhänge.
+- **MCP:** `add_receipt_proof` (eine Datei als Base64, `bemerkung`) und
+  `mark_receipt_proof_invalid` (`nachweis_nr`, `grund`) – beide in
+  `CONFIRM_TOOLS` (L14): ohne `confirm: true` nur Vorschau (Nummer,
+  SHA-256, Größe bzw. der jetzige Nachweis), nichts geschrieben.
+- **Oberfläche:** im Beleg Abschnitt „Nachweise“ mit Nummer, Datei, SHA-256
+  (kurz, Kopieren), Zeit, Benutzer, Status; „Nachweis nachreichen“ (Datei,
+  Bemerkung, Rückfrage) und „Als ungültig markieren“ (Grund Pflicht); ein
+  ungültiger bleibt durchgestrichen mit Grund sichtbar.
+- **DATEV:** Der Buchungsstapel enthält keine Belegdateien; Nachweise ändern
+  ihn nicht.
 
 ### IMAP-Abruf: eigene Rechnungen (Nutzer, 18.12.2026, Review #191)
 
@@ -2036,7 +2084,8 @@ im Code mit `ASSUMPTION` markiert, Feldlisten als Konstanten in
 - MCP: `list_bookings`, `open_items`, `account_balance`, `project_result`,
   (J3) `account_sheet`, `trial_balance`, `euer_report`, `list_accounts`,
   `period_status`, (J5) `datev_export_summary` (nur Kennzahlen) lesend; `book_payment`, `refund_credit` (v39), (J3) `post_manual_booking`,
-  `cancel_manual_booking` und `add_incoming_attachments` nur mit
+  `cancel_manual_booking`, `add_incoming_attachments`, `add_receipt_proof`
+  und `mark_receipt_proof_invalid` (v53) nur mit
   ausdrücklicher Bestätigung (`confirm: true`); kein MCP-Werkzeug zum
   Festschreiben. Bankdaten von Kunden per MCP nur gekürzt.
 - REST (J3): `GET /api/sales/accounts`, `PUT /api/sales/accounts/{id}`,

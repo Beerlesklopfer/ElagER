@@ -16,7 +16,7 @@
   import PrepaymentDialog from './PrepaymentDialog.svelte';
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
-  import { ask } from '../lib/confirm.svelte.js';
+  import { ask, askText } from '../lib/confirm.svelte.js';
   import { euro, date, dateTime } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
@@ -335,6 +335,43 @@
       toast(t('own.attach_done', { n: files.length }));
     } catch (err) { fail(err); } finally { busy = false; }
   }
+  // ---- late proofs (v53): also on a released document, append-only ----
+  // never replaced or deleted (no such call in the server); a wrong one is marked invalid
+  const canProve = (d) => d?.status === 'neu' || d?.status === 'freigegeben';
+  let proofOpen = $state(false);
+  let proofFile = $state(null);
+  let proofNote = $state('');
+  function openProof() { proofFile = null; proofNote = ''; proofOpen = true; }
+  async function addProof(e) {
+    e?.preventDefault();
+    if (!proofFile || !doc) return;
+    const f = proofFile;
+    const text = t('proof.add_confirm', { nr: doc.belegnr, name: f.name, size: size(f.size) });
+    if (!(await ask({ title: t('proof.add'), text, ok: t('proof.add_ok') }))) return;
+    const fd = new FormData();
+    fd.append('confirm', 'true');
+    if (proofNote.trim()) fd.append('bemerkung', proofNote.trim());
+    fd.append('nachweis', f, f.name);
+    busy = true;
+    try {
+      setDoc(await api.uploadForm(`/sales/incoming/${doc.id}/proofs`, fd));
+      proofOpen = false;
+      toast(t('proof.added', { name: f.name }));
+    } catch (err) { fail(err); } finally { busy = false; }
+  }
+  async function invalidateProof(p) {
+    const grund = await askText({ title: t('proof.invalid'), label: t('proof.reason'), text: t('proof.invalid_text', { n: p.nachweis_nr, name: p.datei_name ?? '' }), ok: t('proof.invalid_ok') });
+    if (!grund) return;
+    busy = true;
+    try {
+      setDoc(await api.post(`/sales/incoming/${doc.id}/proofs/${p.nachweis_nr}/invalid`, { grund, confirm: true }));
+      toast(t('proof.invalidated', { n: p.nachweis_nr }));
+    } catch (err) { fail(err); } finally { busy = false; }
+  }
+  async function copyHash(h) {
+    try { await navigator.clipboard.writeText(h); toast(t('proof.copied')); } catch { toast(h, 'ok', 15000); }
+  }
+
   async function discard() {
     if (!(await ask({ title: t('incoming.discard'), text: t('incoming.discard_text', { nr: doc.belegnr }), ok: t('incoming.discard'), danger: true }))) return;
     busy = true;
@@ -746,6 +783,33 @@
           <span class="small muted">{t('own.attach_more_hint')}</span>
         {/if}
       {/if}
+      {#if doc.nachweise?.length || canProve(doc)}
+        <h4>{t('proof.section')}</h4>
+        {#if doc.nachweise?.length}
+          <table class="data small proofs">
+            <tbody>
+              {#each doc.nachweise as p (p.nr)}
+                <tr class:invalid={!p.gueltig}>
+                  <td class="mono">N{p.nachweis_nr}</td>
+                  <td><button class="link" type="button" onclick={() => showAttachment(p)}>{p.datei_name ?? `${t('proof.proof')} N${p.nachweis_nr}`}</button>
+                    {#if p.datei_groesse}<span class="small muted"> {size(p.datei_groesse)}</span>{/if}
+                    {#if p.bemerkung}<div class="small">{p.bemerkung}</div>{/if}</td>
+                  <td><span class="mono small" title={p.datei_sha256}>{p.datei_sha256.slice(0, 12)}…</span>
+                    <button class="btn small" type="button" onclick={() => copyHash(p.datei_sha256)} title={t('proof.copy_hash')} aria-label={t('proof.copy_hash')}>⧉</button></td>
+                  <td class="small">{p.erfasst_am ? dateTime(p.erfasst_am) : ''}{#if p.erfasst_von} · {p.erfasst_von}{/if}</td>
+                  <td class="small">{#if p.gueltig}<span class="ok">{t('proof.valid')}</span>{:else}<span class="bad">{t('proof.invalid_state')}</span>
+                    <div class="muted">{p.ungueltig_grund} ({p.ungueltig_am ? dateTime(p.ungueltig_am) : ''}{#if p.ungueltig_von}, {p.ungueltig_von}{/if})</div>{/if}</td>
+                  <td>{#if p.gueltig}<button class="btn small" type="button" onclick={() => invalidateProof(p)} disabled={busy}>{t('proof.invalid')}</button>{/if}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+        {#if canProve(doc)}
+          <button class="btn small" type="button" onclick={openProof} disabled={busy}>{t('proof.add')}</button>
+          <span class="small muted">{t('proof.hint')}</span>
+        {/if}
+      {/if}
       {#if doc.status === 'neu'}<p class="small muted">{t('incoming.release_hint')}</p>{/if}
       {#if doc.vorkasse?.length}
         <h4>{t('prepay.section')}</h4>
@@ -863,6 +927,18 @@
   {/snippet}
 </Modal>
 
+<Modal bind:open={proofOpen} title={doc ? `${t('proof.add')} – ${doc.belegnr}` : ''} width={520} name="proof-add">
+  <form id={`proof-${uid}`} class="form" onsubmit={addProof}>
+    <p class="small">{t('proof.dialog_text')}</p>
+    <label>{t('proof.file')}<input type="file" accept=".pdf,application/pdf,image/*,.xml" required onchange={(e) => (proofFile = e.currentTarget.files?.[0] ?? null)} /></label>
+    <label>{t('proof.note')}<textarea rows="2" maxlength="500" bind:value={proofNote} placeholder={t('proof.note_example')}></textarea></label>
+  </form>
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => (proofOpen = false)}>{t('common.cancel')}</button>
+    <button class="btn primary" type="submit" form={`proof-${uid}`} disabled={busy || !proofFile}>{t('proof.add_ok')}</button>
+  {/snippet}
+</Modal>
+
 <Modal bind:open={pickOpen} title={t('wenr.pick_title')} width={680} name="wenr-pick">
   {#if pick}
     <p class="small">{t(pick.gutschrift ? 'wenr.pick_text_credit' : 'wenr.pick_text')}</p>
@@ -911,4 +987,7 @@
   button.link { background: none; border: 0; padding: 0; color: var(--link, inherit); text-decoration: underline; cursor: pointer; }
   h4 { margin: var(--s2) 0 0; }
   .files { margin: var(--s1, 4px) 0; padding-left: 1.2em; }
+  /* an invalid proof stays listed, struck through, with its reason */
+  tr.invalid td:nth-child(-n+4) { text-decoration: line-through; color: var(--ink-2); }
+  .proofs { margin: var(--s1, 4px) 0; }
 </style>

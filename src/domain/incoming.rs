@@ -258,7 +258,11 @@ pub struct IncomingDoc {
     /// the lines of an own receipt or contribution (as on its PDF)
     pub positionen: Option<J>,
     /// further files (detail only; v37): the private receipts of a contribution …
+    /// (without the late proofs of v53)
     pub anhaenge: Vec<Attachment>,
+    /// late proofs (detail only; v53, `domain::receiptproof`): N1, N2 …, also on
+    /// a released document, append-only, a wrong one marked invalid
+    pub nachweise: Vec<super::receiptproof::Proof>,
 }
 
 /// A further file of a document (`elager_eingangsbeleg_anhang`, without its bytes).
@@ -539,7 +543,10 @@ pub async fn get(db: &Db, id: i64) -> Result<IncomingDoc> {
     }
     d.warnungen = warnings_tx(&mut tx, &d).await?;
     if tx.schema.has_table(ATTACHMENTS) {
-        let sql = format!("SELECT Nr, Datei_Name, Datei_Typ, Datei_SHA256, {} AS datei_groesse FROM {ATTACHMENTS} WHERE Eingangsbeleg_ID = ? ORDER BY Nr", length_of(tx.backend, "Datei"));
+        // the proofs of v53 are listed apart
+        let proofs = super::receiptproof::available(&tx.schema);
+        let only = if proofs { " AND Nachweis_Nr IS NULL" } else { "" };
+        let sql = format!("SELECT Nr, Datei_Name, Datei_Typ, Datei_SHA256, {} AS datei_groesse FROM {ATTACHMENTS} WHERE Eingangsbeleg_ID = ?{only} ORDER BY Nr", length_of(tx.backend, "Datei"));
         d.anhaenge = tx
             .query(&sql, &[Value::Int(id)])
             .await?
@@ -552,6 +559,9 @@ pub async fn get(db: &Db, id: i64) -> Result<IncomingDoc> {
                 datei_groesse: r.int("datei_groesse"),
             })
             .collect();
+        if proofs {
+            d.nachweise = super::receiptproof::of_doc_tx(&mut tx, id).await?;
+        }
     }
     Ok(d)
 }
