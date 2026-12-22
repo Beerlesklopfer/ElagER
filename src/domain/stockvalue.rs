@@ -124,6 +124,9 @@ pub struct PlaceValue {
     pub wert_wiederbeschaffung: Option<f64>,
     /// quantity × the variant's `EPreis` (None: no own purchase price)
     pub wert_einkauf: Option<f64>,
+    /// supplier and order number of the offer behind `wert_wiederbeschaffung`
+    /// when it is not the offer of `wert` (the variant has its own price)
+    pub angebot_wiederbeschaffung: Option<String>,
     /// last booking with reason "Inventur" (`YYYY-MM-DD HH:MM:SS.zzz`)
     pub inventur: Option<String>,
 }
@@ -354,7 +357,12 @@ pub async fn place_values(db: &Db, scope: Scope, detail: Detail) -> Result<Vec<P
                 (None, Some(p)) => (Some(p), "angebot"),
                 (None, None) => (None, "keine"),
             };
-            let bemerkung = used.and_then(|o| text_of(o, "bemerkung"));
+            // the replacement offer when the value comes from the variant's own price
+            let other = if own.is_some() { offer } else { None };
+            // note (and comparable-type flag) of the offer behind `wert`, else of
+            // the one behind `wert_wiederbeschaffung`: a comparable type is
+            // flagged whichever value it prices
+            let bemerkung = used.or(other).and_then(|o| text_of(o, "bemerkung"));
             let value = |p: f64| cents(p * menge.max(0.0));
             Some(PlaceValue {
                 bauteilkiste_id: id,
@@ -382,6 +390,9 @@ pub async fn place_values(db: &Db, scope: Scope, detail: Detail) -> Result<Vec<P
                 preis_wiederbeschaffung: ersatz,
                 wert_wiederbeschaffung: ersatz.map(value),
                 wert_einkauf: own.map(value),
+                angebot_wiederbeschaffung: other
+                    .map(|o| [o.text("lieferant"), text_of(o, "bestellnr")].into_iter().flatten().collect::<Vec<_>>().join(" "))
+                    .filter(|s| !s.is_empty()),
                 inventur: counted.remove(&id),
             })
         })
@@ -481,7 +492,7 @@ pub fn source_label(quelle: &str) -> &'static str {
 }
 
 /// Column titles of the place table (CSV and XLSX).
-pub const COLUMNS: [&str; 17] = [
+pub const COLUMNS: [&str; 18] = [
     "Kiste",
     "Fach",
     "Bauteil",
@@ -497,6 +508,7 @@ pub const COLUMNS: [&str; 17] = [
     "Bemerkung Angebot",
     "Wert",
     "Wert Wiederbeschaffung",
+    "Angebot Wiederbeschaffung",
     "Wert Einkauf",
     "Letzte Inventur",
 ];
@@ -528,6 +540,7 @@ pub fn inventory_csv(inv: &Inventory, header: &[(&str, String)]) -> String {
             text(p.bemerkung.as_deref()),
             de_num(p.wert, 2),
             opt_num(p.wert_wiederbeschaffung, 2),
+            text(p.angebot_wiederbeschaffung.as_deref()),
             opt_num(p.wert_einkauf, 2),
             p.inventur.as_deref().and_then(|d| d.get(..10)).unwrap_or_default().to_string(),
         ];
@@ -536,7 +549,7 @@ pub fn inventory_csv(inv: &Inventory, header: &[(&str, String)]) -> String {
     }
     let s = &inv.summe;
     out.push_str(&format!(
-        ";;Summe;;;{};;;;;;;;{};{};{};\r\n",
+        ";;Summe;;;{};;;;;;;;{};{};;{};\r\n",
         de_qty(s.stueck),
         de_num(s.wert, 2),
         de_num(s.wert_wiederbeschaffung, 2),
@@ -752,15 +765,15 @@ mod tests {
         let lines: Vec<&str> = csv.lines().collect();
         assert_eq!(
             lines[0],
-            "\u{feff}Kiste;Fach;Bauteil;Variante;Gehäuse;Menge;Stückpreis;Preisquelle;Lieferant;Bestellnr.;Preisstand;Vergleichstyp;Bemerkung Angebot;Wert;Wert Wiederbeschaffung;Wert Einkauf;Letzte Inventur"
+            "\u{feff}Kiste;Fach;Bauteil;Variante;Gehäuse;Menge;Stückpreis;Preisquelle;Lieferant;Bestellnr.;Preisstand;Vergleichstyp;Bemerkung Angebot;Wert;Wert Wiederbeschaffung;Angebot Wiederbeschaffung;Wert Einkauf;Letzte Inventur"
         );
         // the variant's price: dated by the variant, purchase value = value, no offer
-        assert_eq!(lines[1], format!("Kiste;1;A;A-V;;5;1,0000;Variante;;;{today};;;5,00;;5,00;{today}"));
-        assert_eq!(lines[2], "Kiste;2;B;B-V;;2;;ohne Preis;;;;;;0,00;;;2020-01-02");
-        assert_eq!(lines[3], ";;Summe;;;7;;;;;;;;5,00;0,00;5,00;");
+        assert_eq!(lines[1], format!("Kiste;1;A;A-V;;5;1,0000;Variante;;;{today};;;5,00;;;5,00;{today}"));
+        assert_eq!(lines[2], "Kiste;2;B;B-V;;2;;ohne Preis;;;;;;0,00;;;;2020-01-02");
+        assert_eq!(lines[3], ";;Summe;;;7;;;;;;;;5,00;0,00;;5,00;");
         // the evidence after an empty line; text that looks like a formula is defused
         assert_eq!(&lines[4..], ["", "Stichtag;2026-12-22 10:00", "Umfang;'=alle"]);
-        assert!(lines.iter().all(|l| l.is_empty() || l.split(';').count() == 17 || l.split(';').count() == 2), "{lines:?}");
+        assert!(lines.iter().all(|l| l.is_empty() || l.split(';').count() == 18 || l.split(';').count() == 2), "{lines:?}");
 
         assert!(Filter::parse(Some("quatsch")).is_err());
         assert!(parse_since(Some("2024-13-01")).is_err());
@@ -804,11 +817,11 @@ mod tests {
             bauteilkiste_id: 1, kiste_id: None, kiste: None, lagernr: None, bauteil_id: None, bauteil: Some("-12V Regler".into()),
             bauteilvariante_id: None, variante: Some("=1+1".into()), gehause: None, menge: 2.0, preis_stueck: Some(0.5),
             preis_quelle: "variante", lieferant: None, bestellnr: None, preis_datum: None, bemerkung: Some("@x".into()), vergleichstyp: false,
-            wert: 1.0, preis_wiederbeschaffung: None, wert_wiederbeschaffung: None, wert_einkauf: Some(1.0), inventur: None,
+            wert: 1.0, preis_wiederbeschaffung: None, wert_wiederbeschaffung: None, wert_einkauf: Some(1.0), angebot_wiederbeschaffung: None, inventur: None,
         };
         let inv = Inventory { plaetze: vec![p.clone()], kisten: box_totals(&[p.clone()]), summe: Totals::of([&p]) };
         let line = inventory_csv(&inv, &[]).lines().nth(1).unwrap().to_string();
-        assert_eq!(line, "ohne Kiste;;'-12V Regler;'=1+1;;2;0,5000;Variante;;;;;'@x;1,00;;1,00;");
+        assert_eq!(line, "ohne Kiste;;'-12V Regler;'=1+1;;2;0,5000;Variante;;;;;'@x;1,00;;;1,00;");
         // numbers stay numbers (no apostrophe before a negative quantity)
         p.menge = -1.0;
         assert_eq!(de_qty(p.menge), "-1");

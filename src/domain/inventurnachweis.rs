@@ -165,11 +165,17 @@ pub async fn scope_text(db: &Db, scope: Scope, filter: Filter, since: Option<&st
     })
 }
 
-/// Who asked: "Anzeigename (login)" when the user has a profile, else the login.
+/// Who asked: "Anzeigename (login)" when the request acts as a person with a
+/// profile (a login session), else the plain user name. A name a client only
+/// sends (`X-ElageR-User`) never shows a display name.
 async fn user_text(db: &Db, actor: &Actor) -> String {
-    match super::clerk::of_user(db, &actor.user).await {
-        Ok(Some(c)) if !c.name.eq_ignore_ascii_case(actor.user.trim()) => format!("{} ({})", c.name, actor.user.trim()),
-        _ => actor.user.trim().to_string(),
+    let person = actor.person().trim();
+    if person.is_empty() || !person.eq_ignore_ascii_case(actor.user.trim()) {
+        return actor.user.trim().to_string();
+    }
+    match super::clerk::of_user(db, person).await {
+        Ok(Some(c)) if !c.name.eq_ignore_ascii_case(person) => format!("{} ({person})", c.name),
+        _ => person.to_string(),
     }
 }
 
@@ -314,8 +320,12 @@ pub fn xlsx(ex: &Export) -> Result<Vec<u8>> {
     let money = XFormat::new().set_num_format("#,##0.00 \"€\"");
     let money_b = money.clone().set_bold().set_border_top(FormatBorder::Thin);
     let price = XFormat::new().set_num_format("#,##0.0000 \"€\"");
+    // whole numbers without decimal separator ("#,##0.###" would show "5,")
+    let qty_int = XFormat::new().set_num_format("#,##0");
     let qty = XFormat::new().set_num_format("#,##0.###");
+    let qty_int_b = qty_int.clone().set_bold().set_border_top(FormatBorder::Thin);
     let qty_b = qty.clone().set_bold().set_border_top(FormatBorder::Thin);
+    let pick = |v: f64, int: &'_ XFormat, frac: &'_ XFormat| -> XFormat { if v.fract() == 0.0 { int.clone() } else { frac.clone() } };
     let pct = XFormat::new().set_num_format("0.0 %");
     let date = XFormat::new().set_num_format("dd.mm.yyyy");
     let wrap = XFormat::new().set_text_wrap();
@@ -349,11 +359,11 @@ pub fn xlsx(ex: &Export) -> Result<Vec<u8>> {
     for (c, t) in cols.iter().enumerate() {
         ws.write_string_with_format(r, c as u16, *t, &head).map_err(e)?;
     }
-    let total_row = |ws: &mut rust_xlsxwriter::Worksheet, r: u32, name: &str, t: &Totals, f: [&XFormat; 4]| -> Result<()> {
-        let [f_text, f_qty, f_money, f_pct] = f;
+    let total_row = |ws: &mut rust_xlsxwriter::Worksheet, r: u32, name: &str, t: &Totals, f: [&XFormat; 5]| -> Result<()> {
+        let [f_text, f_int, f_qty, f_money, f_pct] = f;
         ws.write_string_with_format(r, 0, name, f_text).map_err(e)?;
-        ws.write_number_with_format(r, 1, t.plaetze as f64, f_qty).map_err(e)?;
-        ws.write_number_with_format(r, 2, t.stueck, f_qty).map_err(e)?;
+        ws.write_number_with_format(r, 1, t.plaetze as f64, f_int).map_err(e)?;
+        ws.write_number_with_format(r, 2, t.stueck, &pick(t.stueck, f_int, f_qty)).map_err(e)?;
         ws.write_number_with_format(r, 3, t.wert, f_money).map_err(e)?;
         ws.write_number_with_format(r, 4, t.wert_wiederbeschaffung, f_money).map_err(e)?;
         ws.write_number_with_format(r, 5, t.wert_einkauf, f_money).map_err(e)?;
@@ -363,16 +373,16 @@ pub fn xlsx(ex: &Export) -> Result<Vec<u8>> {
     let plain = XFormat::new();
     for k in &inv.kisten {
         r += 1;
-        total_row(ws, r, k.kiste.as_deref().unwrap_or("ohne Kiste"), &k.summe, [&plain, &qty, &money, &pct])?;
+        total_row(ws, r, k.kiste.as_deref().unwrap_or("ohne Kiste"), &k.summe, [&plain, &qty_int, &qty, &money, &pct])?;
     }
     r += 1;
     let pct_b = pct.clone().set_bold().set_border_top(FormatBorder::Thin);
-    total_row(ws, r, "Gesamt", &inv.summe, [&sub, &qty_b, &money_b, &pct_b])?;
+    total_row(ws, r, "Gesamt", &inv.summe, [&sub, &qty_int_b, &qty_b, &money_b, &pct_b])?;
 
     // places
     let ws = wb.add_worksheet();
     ws.set_name("Lagerplätze").map_err(e)?;
-    let widths = [18.0, 8.0, 26.0, 22.0, 12.0, 9.0, 12.0, 11.0, 16.0, 16.0, 11.0, 6.0, 30.0, 13.0, 14.0, 13.0, 11.0];
+    let widths = [18.0, 8.0, 26.0, 22.0, 12.0, 9.0, 12.0, 11.0, 16.0, 16.0, 11.0, 6.0, 30.0, 13.0, 14.0, 20.0, 13.0, 11.0];
     for (c, w) in widths.iter().enumerate() {
         ws.set_column_width(c as u16, *w).map_err(e)?;
     }
@@ -412,7 +422,7 @@ pub fn xlsx(ex: &Export) -> Result<Vec<u8>> {
         text(ws, r, 2, p.bauteil.as_deref())?;
         text(ws, r, 3, p.variante.as_deref())?;
         text(ws, r, 4, p.gehause.as_deref())?;
-        ws.write_number_with_format(r, 5, p.menge, &qty).map_err(e)?;
+        ws.write_number_with_format(r, 5, p.menge, &pick(p.menge, &qty_int, &qty)).map_err(e)?;
         opt_money(ws, r, 6, p.preis_stueck, &price)?;
         text(ws, r, 7, Some(sv::source_label(p.preis_quelle)))?;
         text(ws, r, 8, p.lieferant.as_deref())?;
@@ -424,8 +434,9 @@ pub fn xlsx(ex: &Export) -> Result<Vec<u8>> {
         text(ws, r, 12, p.bemerkung.as_deref())?;
         ws.write_number_with_format(r, 13, p.wert, &money).map_err(e)?;
         opt_money(ws, r, 14, p.wert_wiederbeschaffung, &money)?;
-        opt_money(ws, r, 15, p.wert_einkauf, &money)?;
-        day(ws, r, 16, p.inventur.as_deref())?;
+        text(ws, r, 15, p.angebot_wiederbeschaffung.as_deref())?;
+        opt_money(ws, r, 16, p.wert_einkauf, &money)?;
+        day(ws, r, 17, p.inventur.as_deref())?;
         Ok(())
     };
     let subtotal = |ws: &mut rust_xlsxwriter::Worksheet, r: u32, name: &str, t: &Totals| -> Result<()> {
@@ -433,10 +444,10 @@ pub fn xlsx(ex: &Export) -> Result<Vec<u8>> {
             ws.write_blank(r, c, &sub).map_err(e)?;
         }
         ws.write_string_with_format(r, 2, name, &sub).map_err(e)?;
-        ws.write_number_with_format(r, 5, t.stueck, &qty_b).map_err(e)?;
+        ws.write_number_with_format(r, 5, t.stueck, &pick(t.stueck, &qty_int_b, &qty_b)).map_err(e)?;
         ws.write_number_with_format(r, 13, t.wert, &money_b).map_err(e)?;
         ws.write_number_with_format(r, 14, t.wert_wiederbeschaffung, &money_b).map_err(e)?;
-        ws.write_number_with_format(r, 15, t.wert_einkauf, &money_b).map_err(e)?;
+        ws.write_number_with_format(r, 16, t.wert_einkauf, &money_b).map_err(e)?;
         Ok(())
     };
     // the places come grouped by box in the order of `kisten`
@@ -497,6 +508,11 @@ pub fn pdf_data(ex: &Export) -> serde_json::Value {
         let quelle = match (p.preis_quelle, &p.lieferant) {
             ("angebot", Some(l)) => format!("Angebot {l}"),
             (q, _) => sv::source_label(q).to_string(),
+        };
+        // the offer behind the replacement value when the value is the variant's own price
+        let quelle = match &p.angebot_wiederbeschaffung {
+            Some(a) => format!("{quelle}\nWB: {a}"),
+            None => quelle,
         };
         let note: Option<String> = p.bemerkung.as_ref().map(|b| {
             let one = b.split_whitespace().collect::<Vec<_>>().join(" ");

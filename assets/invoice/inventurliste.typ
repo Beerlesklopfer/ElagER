@@ -122,6 +122,8 @@
 #block(breakable: false, {
   v(4mm)
   text(fill: grey, data.legende)
+  linebreak()
+  text(fill: grey, [WB: Angebot hinter dem Wert Wiederbeschaffung, wenn der Wert aus dem eigenen Einkaufspreis der Variante kommt.])
   v(14mm)
   grid(
     columns: (80mm, 20mm, 80mm),

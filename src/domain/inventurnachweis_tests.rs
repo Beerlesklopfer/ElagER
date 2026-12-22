@@ -74,6 +74,7 @@ async fn value_columns_vergleichstyp_and_evidence() {
     assert_eq!((a.preis_quelle, a.wert, a.wert_einkauf, a.wert_wiederbeschaffung), ("variante", 5.0, Some(5.0), Some(2.0)));
     assert_eq!((a.lieferant.as_deref(), a.bestellnr.as_deref(), a.vergleichstyp), (None, None, false));
     assert_eq!(a.preis_datum.as_deref(), Some(today.as_str()), "dated by the variant");
+    assert_eq!(a.angebot_wiederbeschaffung.as_deref(), Some("Reichelt R 10K"), "the replacement offer is named");
     // the offer: its order number, date, note and the comparable-type flag
     let b = by(p2);
     assert_eq!((b.preis_quelle, b.wert, b.wert_einkauf, b.wert_wiederbeschaffung), ("angebot", 5.0, None, Some(5.0)));
@@ -92,6 +93,15 @@ async fn value_columns_vergleichstyp_and_evidence() {
     // the overview (no names) values the same
     let o = crate::domain::misc::overview(&db).await.unwrap();
     assert_eq!(o.lagerwert, 10.0);
+
+    // a comparable type behind the replacement value only is flagged too
+    let mut tx = db.begin("tester").await.unwrap();
+    tx.execute("UPDATE bauteiladr SET Bemerkung = 'Vergleichstyp für Bewertung' WHERE BestellNr = 'R 10K'", &[]).await.unwrap();
+    tx.commit().await.unwrap();
+    let again = sv::inventory(&db, Scope::All, Filter::All, None).await.unwrap();
+    let a = again.plaetze.iter().find(|p| p.bauteilkiste_id == p1).unwrap();
+    assert!(a.vergleichstyp && a.preis_quelle == "variante" && a.wert == 5.0, "{a:?}");
+    assert_eq!(a.bemerkung.as_deref(), Some("Vergleichstyp für Bewertung"));
 
     assert!(sv::is_vergleichstyp(Some("VERGLEICHSTYP für Bewertung")));
     assert!(sv::is_vergleichstyp(Some("Vergleichstyp für Bewertung: BC547")));
@@ -215,7 +225,7 @@ fn xlsx_cuts_overlong_notes() {
         bauteilkiste_id: 1, kiste_id: None, kiste: None, lagernr: None, bauteil_id: None, bauteil: Some("=SUM(A1)".into()),
         bauteilvariante_id: None, variante: None, gehause: None, menge: 2.0, preis_stueck: Some(0.5), preis_quelle: "angebot",
         lieferant: Some("X".into()), bestellnr: Some("1".into()), preis_datum: Some("kein Datum".into()), bemerkung: Some("ü".repeat(40_000)),
-        vergleichstyp: false, wert: 1.0, preis_wiederbeschaffung: Some(0.5), wert_wiederbeschaffung: Some(1.0), wert_einkauf: None, inventur: None,
+        vergleichstyp: false, wert: 1.0, preis_wiederbeschaffung: Some(0.5), wert_wiederbeschaffung: Some(1.0), wert_einkauf: None, angebot_wiederbeschaffung: None, inventur: None,
     };
     let inventur = Inventory { plaetze: vec![p.clone()], kisten: sv::box_totals(std::slice::from_ref(&p)), summe: Totals::of([&p]) };
     let nachweis = Nachweis {
