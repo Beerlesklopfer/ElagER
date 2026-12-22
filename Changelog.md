@@ -13,6 +13,14 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 - **Review:** Vorschau von `receive_order` nur in einer Lese-Transaktion (keine Schreibsperre); Vorschau von `create_address`/`update_address` prüft Pflichtname und Feldlängen wie der echte Aufruf; Doku sagt deutlich, dass der vom MCP-Client genannte Benutzer keine Anmeldung ist und nur bei `receive_order` (und Mail) geprüft wird.
 - **Doku:** Verfahrensdokumentation (2.6.3, 3.7, 4.2, IKS, L14 „geschlossen ab 22.12.2026“ mit dem, was bleibt), Handbuch KI-Schnittstelle, Rechnungen und Lager, `docs/BUCHHALTUNG.md`.
 
+## [0.5.1] – 2026-12-22
+
+Korrekturrelease: Die Linux-Pakete von 0.5.0 verlangten glibc 2.43 und ließen sich auf Debian 12/13 und Ubuntu 24.04 weder installieren noch starten. 0.5.1 wird auf Debian 12 gebaut und läuft ab Debian 12, Ubuntu 24.04, Fedora 37 und RHEL 10. Neu seit 0.5.0: Händler-Schnittstellen DigiKey und Mouser, Inventurliste als Nachweis (XLSX, PDF, JSON mit Exportprotokoll), Reservierungen der Auftragsbestätigungen beim Bauteil und im Lager, Website auf Englisch, Browser-CI und die Verfahrensdokumentation auf Stand der Datenbank-Erweiterung v52.
+
+### 2026-12-22 – Release 0.5.1 (PR `release/v0.5.1`)
+
+- Version 0.5.1 in Cargo.toml, `crates/scanread*`, frontend/package.json und den man-Seiten; Changelog-Abschnitt für die Veröffentlichung.
+
 ### 2026-12-22 – Linux-Pakete laufen wieder auf Debian 12 und 13 (`fix/linux-glibc-debian12`)
 
 - **Fehler in 0.5.0:** Die Linux-Pakete des Release 0.5.0 (`elager-0.5.0-linux-x86_64.tar.gz`, `.deb`, `.rpm`, ebenso `elager-cli`) wurden auf `ubuntu-latest` gebaut und brauchen glibc 2.43 („libm.so.6: version `GLIBC_2.43' not found“); sie starten weder auf Debian 13 (glibc 2.41) noch auf Debian 12 oder Ubuntu 24.04. Behoben ist das erst mit einem neuen Release 0.5.1, das noch aussteht.
