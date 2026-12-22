@@ -145,12 +145,14 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     // INSERT: no ordinary attachment after the release, no proof with a mark or a taken number
     let ins = format!("INSERT INTO {t} (Eingangsbeleg_ID, Nr, Nachweis_Nr, Datei, Datei_SHA256, Ungueltig_Am, Ungueltig_Grund) VALUES (?, ?, ?, ?, 'x', ?, ?)");
     let blob = || Value::Blob(vec![1, 2, 3]);
-    let ts = || Value::Text("2025-04-01 10:00:00".into());
-    insert_refused(db, &ins, vec![Value::Int(id), Value::Int(20), Value::Null, blob(), Value::Null, Value::Null], "Nachweise auch an").await;
+    let ts = || Value::DateTime(chrono::NaiveDate::from_ymd_opt(2025, 4, 1).unwrap().and_hms_opt(10, 0, 0).unwrap());
+    // typed NULLs: PostgreSQL binds a plain NULL as text
+    let (no_n, no_ts, no_txt) = (Value::NullOf(crate::db::ColKind::Int), Value::NullOf(crate::db::ColKind::DateTime), Value::NullOf(crate::db::ColKind::Text));
+    insert_refused(db, &ins, vec![Value::Int(id), Value::Int(20), no_n.clone(), blob(), no_ts.clone(), no_txt.clone()], "Nachweise auch an").await;
     insert_refused(db, &ins, vec![Value::Int(id), Value::Int(20), Value::Int(5), blob(), ts(), Value::Text("gleich ungültig".into())], "Nachweise auch an").await;
-    insert_refused(db, &ins, vec![Value::Int(id), Value::Int(20), Value::Int(2), blob(), Value::Null, Value::Null], "Nachweise auch an").await;
-    insert_refused(db, &ins, vec![Value::Int(id), Value::Int(3), Value::Int(9), blob(), Value::Null, Value::Null], "Nachweise auch an").await;
-    insert_refused(db, &ins, vec![Value::Int(id), Value::Int(20), Value::Int(0), blob(), Value::Null, Value::Null], "Nachweise auch an").await;
+    insert_refused(db, &ins, vec![Value::Int(id), Value::Int(20), Value::Int(2), blob(), no_ts.clone(), no_txt.clone()], "Nachweise auch an").await;
+    insert_refused(db, &ins, vec![Value::Int(id), Value::Int(3), Value::Int(9), blob(), no_ts.clone(), no_txt.clone()], "Nachweise auch an").await;
+    insert_refused(db, &ins, vec![Value::Int(id), Value::Int(20), Value::Int(0), blob(), no_ts.clone(), no_txt.clone()], "Nachweise auch an").await;
     assert_eq!(count(db, &format!("SELECT COUNT(*) FROM {t} WHERE Eingangsbeleg_ID = {id}")).await, 3);
 
     // marked invalid: reason required, once; the file stays, listed with the mark
@@ -176,7 +178,7 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     assert!(e.to_string().contains("storniert"), "{e}");
     let e = preview(db, id, &nf("spaet.jpg", b"\xFF\xD8 spaet"), None).await.unwrap_err();
     assert!(e.to_string().contains("storniert"), "{e}");
-    insert_refused(db, &ins, vec![Value::Int(id), Value::Int(20), Value::Int(3), blob(), Value::Null, Value::Null], "Nachweise auch an").await;
+    insert_refused(db, &ins, vec![Value::Int(id), Value::Int(20), Value::Int(3), blob(), no_ts.clone(), no_txt.clone()], "Nachweise auch an").await;
     let got = mark_invalid(db, &a, id, 2, "Foto unscharf").await.unwrap();
     assert!(got.nachweise.iter().all(|n| !n.gueltig));
     let new = inc::create(db, &a, json!({ "brutto": "5.00", "buchungsfall": "porto" }).as_object().unwrap(), None, false).await.unwrap();
@@ -192,7 +194,7 @@ async fn proofs_on_sqlite() {
 }
 
 pub(crate) async fn server_suite(db: &Db, store: &Store) {
-    suite(db, store, 270).await;
+    suite(db, store, 9270).await;
 }
 
 /// v52 → v53: the proof columns come to an attachment table of v37 (its rows
