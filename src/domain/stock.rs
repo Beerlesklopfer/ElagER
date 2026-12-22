@@ -318,7 +318,9 @@ pub async fn book(db: &Db, actor: &Actor, b: &Booking) -> Result<BookingResult> 
 
 /// [`book`]; `details`: the warning names ABs and customers (else only quantities).
 pub async fn book_checked(db: &Db, actor: &Actor, b: &Booking, details: bool) -> Result<BookingResult> {
-    // the reservations before (only for a withdrawal; a failed check never stops the booking)
+    // the reservations before (only for a withdrawal; a failed check never stops the booking).
+    // Read outside the booking transaction like the state after it: a booking at the same
+    // time can make the warning miss or come once too often – it only advises, never blocks.
     let mut before = None;
     if b.delta < 0.0 {
         let v = match (b.bauteilkiste_id, b.variante_id) {

@@ -231,21 +231,40 @@ pub async fn annotate(db: &Db, rows: &mut [crate::db::Row], key: &str) -> Result
     Ok(())
 }
 
-/// Adds `ab_reserviert` (sum over the part's variants) to rows of parts.
+/// Adds `ab_reserviert` (sum over the part's variants) to rows of parts. Only
+/// the parts of these rows and only the open claims (no AB headers, no stock):
+/// the part list runs on every search.
 pub async fn annotate_parts(db: &Db, rows: &mut [crate::db::Row]) -> Result<()> {
-    let map = of_variants(db, None).await?;
-    if map.is_empty() {
+    let parts: Vec<i64> = rows.iter().filter_map(|r| r.int("id")).collect();
+    if parts.is_empty() {
         return Ok(());
     }
+    let mut tx = db.begin_read().await?;
+    if !ab::available(&tx.schema) {
+        return Ok(());
+    }
+    let reserved = tx
+        .query(
+            &format!(
+                "SELECT DISTINCT r.BauteilVariante_ID, v.Bauteil_ID FROM {} r JOIN bauteilvariante v ON v.ID = r.BauteilVariante_ID \
+                 WHERE r.Status = 'aktiv' AND v.Bauteil_ID IN ({})",
+                ab::RESERVATIONS,
+                ids(&parts)
+            ),
+            &[],
+        )
+        .await?;
     let mut per: BTreeMap<i64, Decimal> = BTreeMap::new();
-    for r in map.values() {
-        if let Some(b) = r.bauteil_id {
-            *per.entry(b).or_default() += r.reserviert;
+    for r in &reserved {
+        let (Some(v), Some(b)) = (r.int("bauteilvariante_id"), r.int("bauteil_id")) else { continue };
+        let open: Decimal = open_claims(&mut tx, v).await?.iter().map(|c| c.open).sum();
+        if open > Decimal::ZERO {
+            *per.entry(b).or_default() += open;
         }
     }
     for r in rows.iter_mut() {
         if let Some(m) = r.int("id").and_then(|b| per.get(&b)) {
-            r.insert("ab_reserviert".into(), num(*m));
+            r.insert("ab_reserviert".into(), num(m.round_dp(4)));
         }
     }
     Ok(())
