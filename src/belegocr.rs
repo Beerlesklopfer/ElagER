@@ -518,7 +518,7 @@ pub async fn read_pages(cfg: &Config, pages: Vec<Page>) -> Result<Parsed> {
     if cfg.ep.typ == aichat::ApiKind::Anthropic {
         // the Claude API (Typ=Anthropic): one question with the pages as pictures
         let urls: Vec<String> = pages.iter().map(|p| p.url.clone()).collect();
-        let a = aichat::claude::ask_once(&cfg.ep, &cfg.model, PROMPT, &urls, DOC_TIMEOUT).await.map_err(|e| anyhow!(aichat::masked(format!("KI „{}“: {e:#}", cfg.ep.name), cfg.ep.key.as_deref())))?;
+        let a = aichat::claude::ask_once(&cfg.ep, &cfg.model, PROMPT, &urls, DOC_TIMEOUT, "beleg").await.map_err(|e| anyhow!(aichat::masked(format!("KI „{}“: {e:#}", cfg.ep.name), cfg.ep.key.as_deref())))?;
         if a.cut && json_of(&a.text).is_err() {
             bail!("Die Antwort der KI wurde nach {} Tokens abgeschnitten (zu viele Positionen oder zu hohe Effort-Stufe)", aichat::claude::MAX_TOKENS);
         }

@@ -41,6 +41,7 @@ use crate::api::Shared;
 use crate::settings::ElagerIni;
 
 pub(crate) mod claude;
+pub mod costs;
 pub mod store;
 
 /// Rounds of tool calls in one turn before the model must answer.
@@ -777,7 +778,7 @@ pub async fn vision_test(ini: &ElagerIni, name: &str, model: Option<&str>) -> Te
     }
     if ep.typ == ApiKind::Anthropic {
         let mut vision = BTreeMap::new();
-        return match claude::ask_once(ep, &model, "Antworte nur mit OK.", &[tiny_png()], Duration::from_secs(120)).await {
+        return match claude::ask_once(ep, &model, "Antworte nur mit OK.", &[tiny_png()], Duration::from_secs(120), "test").await {
             Ok(_) => {
                 vision.insert(model.clone(), true);
                 TestResult { ok: true, message: format!("Modell „{model}“ kann Bilder lesen"), models: vec![], vision, ocr: BTreeMap::new() }
@@ -1339,7 +1340,7 @@ const OCR_PROMPT: &str = "Lies den Aufdruck (Bauteil, Etikett, Gehäuse) im Bild
 /// the camera window sends one picture; more would multiply the waiting).
 async fn ocr_read(ep: &Endpoint, images: &[String]) -> Result<String> {
     if ep.typ == ApiKind::Anthropic {
-        let a = claude::ask_once(ep, &ep.ocr_model, OCR_PROMPT, &images[..images.len().min(1)], Duration::from_secs(120)).await?;
+        let a = claude::ask_once(ep, &ep.ocr_model, OCR_PROMPT, &images[..images.len().min(1)], Duration::from_secs(120), "ocr").await?;
         let t = a.text.trim().to_string();
         return Ok(if t.chars().count() > MAX_OCR { format!("{}…", t.chars().take(MAX_OCR).collect::<String>()) } else { t });
     }

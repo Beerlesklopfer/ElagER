@@ -1416,6 +1416,47 @@ text_en = '''
 Own SQLite file with the history of the AI chat in the camera window – not the EleLa database. Kept are text, tool steps and the store-in/transfer cards with their state, never camera pictures. Every logged-in user sees only their own conversations, on any workstation; without a login the conversations belong to one fixed owner per access (this computer, token). Only one ElagER process opens the file (exclusive lock). A path inside a served folder is refused; behind the proxy it cannot be changed on the settings page.
 '''
 
+[[key]]
+section = "KI"
+key = "Monatslimit"
+type = "number"
+default = ""
+default_de = "leer: kein Limit"
+default_en = "empty: no limit"
+values_de = "Betrag in US-Dollar, z. B. `20` oder `12,50`"
+values_en = "amount in US dollars, e.g. `20` or `12.50`"
+reader = "elager"
+reload = "live"
+see_also = ["KI:AdminKey", "page:ki-mcp.md#claude-kosten"]
+example = "Monatslimit=20"
+text_de = '''
+Monatliches Limit der Claude-Kosten, die ElagER selbst zählt (Anzeige „Claude … $ heute · … $ Monat“ oben rechts). Ab 80 % wird die Anzeige gelb, ab 100 % rot. Fragen bleibt erlaubt – das Limit sperrt nichts. Einstellbar unter Einstellungen → KI.
+'''
+text_en = '''
+Monthly limit of the Claude costs ElagER counts itself (the "Claude … $ heute · … $ Monat" item at the top right). From 80 % the item turns yellow, from 100 % red. Asking stays allowed – the limit blocks nothing. Set in Settings → KI.
+'''
+
+[[key]]
+section = "KI"
+key = "AdminKey"
+type = "text"
+default = ""
+default_de = "leer: keine Zahlen der Organisation"
+default_en = "empty: no figures of the organization"
+values_de = "Admin-API-Schlüssel der Claude Console (`sk-ant-admin…`)"
+values_en = "Admin API key of the Claude Console (`sk-ant-admin…`)"
+reader = "elager"
+reload = "live"
+secret = true
+see_also = ["KI:Monatslimit", "page:ki-mcp.md#claude-kosten"]
+example = "AdminKey=<sk-ant-admin…>"
+text_de = '''
+Mit diesem Schlüssel zeigt das Kosten-Fenster der Kopfleiste zusätzlich die Kosten der ganzen Organisation von heute und vom Monat (Usage and Cost Analytics API der Claude Console, je Modell, mit Datenstand; die Daten sind 4 bis 24 Stunden alt). Der Server fragt höchstens einmal in der Stunde, an die Adresse des ersten Claude-Servers ([[KI <Name>:Url]], sonst `https://api.anthropic.com`). Anlegen in der Claude Console unter Settings → Admin keys (nur Organisations-Admins). Der Schlüssel bleibt auf dem Server: Die Einstellungsseite kann ihn nur setzen oder löschen, nie anzeigen.
+'''
+text_en = '''
+With this key the cost window of the header also shows the cost of the whole organization today and in the month (Usage and Cost Analytics API of the Claude Console, by model, with the data's time; the data is 4 to 24 hours old). The server asks at most once an hour, at the address of the first Claude server ([[KI <Name>:Url]], else `https://api.anthropic.com`). Create it in the Claude Console under Settings → Admin keys (organization admins only). The key stays on the server: the settings page can only set or delete it, never show it.
+'''
+
 # ---------------------------------------------------------------------------
 # [KI <Name>]
 # ---------------------------------------------------------------------------

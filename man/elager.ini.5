@@ -1272,6 +1272,50 @@ Example:
 [KI]
 ChatDatei=/var/cache/elager/chat.sqlite
 .EE
+.TP
+.B Monatslimit
+Type: whole number
+.br
+Default: empty: no limit
+.br
+Values: amount in US dollars, e.g. \fB20\fR or \fB12.50\fR
+.br
+Read by: \fBelager\fR (the server and its commands)
+.br
+Takes effect: immediately: read anew on every use
+.br
+See also: \fB[KI] AdminKey\fR, handbook (German): KI-Schnittstelle (MCP)
+.IP
+Monthly limit of the Claude costs ElagER counts itself (the "Claude … $ heute · … $ Monat" item at the top right). From 80 % the item turns yellow, from 100 % red. Asking stays allowed – the limit blocks nothing. Set in Settings → KI.
+.IP
+Example:
+.EX
+[KI]
+Monatslimit=20
+.EE
+.TP
+.B AdminKey
+Type: text
+.br
+Default: empty: no figures of the organization
+.br
+Values: Admin API key of the Claude Console (\fBsk\-ant\-admin…\fR)
+.br
+Read by: \fBelager\fR (the server and its commands)
+.br
+Takes effect: immediately: read anew on every use
+.br
+Secret: yes – never pass it on; the GUI only shows whether it is set
+.br
+See also: \fB[KI] Monatslimit\fR, handbook (German): KI-Schnittstelle (MCP)
+.IP
+With this key the cost window of the header also shows the cost of the whole organization today and in the month (Usage and Cost Analytics API of the Claude Console, by model, with the data's time; the data is 4 to 24 hours old). The server asks at most once an hour, at the address of the first Claude server (\fB[KI <Name>] Url\fR, else \fBhttps://api.anthropic.com\fR). Create it in the Claude Console under Settings → Admin keys (organization admins only). The key stays on the server: the settings page can only set or delete it, never show it.
+.IP
+Example:
+.EX
+[KI]
+AdminKey=<sk-ant-admin…>
+.EE
 .SS [KI <Name>]
 .PP
 One section per AI server: with an OpenAI-compatible API (e.g. LM Studio, Ollama, a local server) or, with \fB[KI <Name>] Typ\fR\fB=Anthropic\fR, the Claude API; the name after \fBKI \fR is the server's name, e.g. \fB[KI Lokal]\fR or \fB[KI Claude]\fR. An OpenAI-compatible section without \fB[KI <Name>] Url\fR is ignored. The settings page refuses a second section whose name differs only in case or repeated blanks.

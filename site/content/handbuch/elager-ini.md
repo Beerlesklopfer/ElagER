@@ -64,6 +64,8 @@ Diese Seite beschreibt jeden Abschnitt und jeden Schlüssel der `elager.ini`. Di
 | `[KI]` | [`BelegeKontext`](#ki-belegekontext) | ganze Zahl | `32768` | elager | sofort |
 | `[KI]` | [`ChatTage`](#ki-chattage) | ganze Zahl | `30` | elager | sofort |
 | `[KI]` | [`ChatDatei`](#ki-chatdatei) | Datei | – | elager | Neustart |
+| `[KI]` | [`Monatslimit`](#ki-monatslimit) | ganze Zahl | – | elager | sofort |
+| `[KI]` | [`AdminKey`](#ki-adminkey) | Text, geheim | – | elager | sofort |
 | `[KI <Name>]` | [`Typ`](#ki-name-typ) | Auswahl | – | elager | sofort |
 | `[KI <Name>]` | [`Url`](#ki-name-url) | URL | – | elager | sofort |
 | `[KI <Name>]` | [`ApiKey`](#ki-name-apikey) | Text, geheim | – | elager | sofort |
@@ -1047,6 +1049,39 @@ Eigene SQLite-Datei mit dem Chatverlauf des KI-Chats im Kamerafenster – nicht 
 ```ini
 [KI]
 ChatDatei=/var/cache/elager/chat.sqlite
+```
+
+### `Monatslimit` {#ki-monatslimit}
+
+- **Typ:** ganze Zahl
+- **Standard:** leer: kein Limit
+- **Werte:** Betrag in US-Dollar, z. B. `20` oder `12,50`
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Siehe auch:** [`[KI] AdminKey`](#ki-adminkey), Handbuch: [KI-Schnittstelle (MCP)]({{< relref "ki-mcp.md#claude-kosten" >}})
+
+Monatliches Limit der Claude-Kosten, die ElagER selbst zählt (Anzeige „Claude … $ heute · … $ Monat“ oben rechts). Ab 80 % wird die Anzeige gelb, ab 100 % rot. Fragen bleibt erlaubt – das Limit sperrt nichts. Einstellbar unter Einstellungen → KI.
+
+```ini
+[KI]
+Monatslimit=20
+```
+
+### `AdminKey` {#ki-adminkey}
+
+- **Typ:** Text
+- **Standard:** leer: keine Zahlen der Organisation
+- **Werte:** Admin-API-Schlüssel der Claude Console (`sk-ant-admin…`)
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Geheimnis:** ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+- **Siehe auch:** [`[KI] Monatslimit`](#ki-monatslimit), Handbuch: [KI-Schnittstelle (MCP)]({{< relref "ki-mcp.md#claude-kosten" >}})
+
+Mit diesem Schlüssel zeigt das Kosten-Fenster der Kopfleiste zusätzlich die Kosten der ganzen Organisation von heute und vom Monat (Usage and Cost Analytics API der Claude Console, je Modell, mit Datenstand; die Daten sind 4 bis 24 Stunden alt). Der Server fragt höchstens einmal in der Stunde, an die Adresse des ersten Claude-Servers ([`[KI <Name>] Url`](#ki-name-url), sonst `https://api.anthropic.com`). Anlegen in der Claude Console unter Settings → Admin keys (nur Organisations-Admins). Der Schlüssel bleibt auf dem Server: Die Einstellungsseite kann ihn nur setzen oder löschen, nie anzeigen.
+
+```ini
+[KI]
+AdminKey=<sk-ant-admin…>
 ```
 
 ## `[KI <Name>]` {#abschnitt-ki-name}

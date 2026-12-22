@@ -368,8 +368,10 @@ async fn auth(
             }
         }
     }
+    // Claude answers of this request are counted for its owner (`aichat::costs`)
+    let owner = crate::aichat::store::owner(&access);
     req.extensions_mut().insert(access);
-    next.run(req).await
+    crate::aichat::costs::scoped(owner, st.clone(), next.run(req)).await
 }
 
 fn forbidden(u: &crate::auth::SessionUser, r: crate::auth::Right) -> Response {
@@ -871,6 +873,9 @@ pub fn router(state: Shared) -> Router {
         .route("/ai/store-in/check", post(ai_store_in_check))
         .route("/ai/transfer", post(ai_transfer))
         .route("/ai/transfer/check", post(ai_transfer_check))
+        // what ElagER spent on Claude (`aichat::costs`) and the organization's figures
+        .route("/ai/costs", get(ai_costs))
+        .route("/ai/costs/org", get(ai_costs_org))
         .route("/ai/conversations", get(ai_conversations).post(ai_conversation_new))
         .route("/ai/conversations/{id}", get(ai_conversation).put(ai_conversation_save).delete(ai_conversation_delete))
         .route("/camera/stream", get(camera_stream))
@@ -4370,6 +4375,27 @@ async fn ai_transfer(State(st): State<Shared>, access: Access, User(a): User, Js
 /// The transfer card again after the user edited it; reads only.
 async fn ai_transfer_check(State(st): State<Shared>, Json(b): Json<TransferB>) -> R<domain::storein::TransferView> {
     Ok(Json(domain::storein::check_transfer(&st.db, &b.card).await?))
+}
+
+/// May `access` see the cost split per user? With a login only the right
+/// `einstellungen`; this computer, the token and an open server see everything.
+fn sees_all_costs(access: &Access) -> bool {
+    match access {
+        Access::Session(u) => u.may(crate::auth::Right::Einstellungen),
+        _ => true,
+    }
+}
+
+/// Claude spending of today and of the month (header, `aichat::costs`).
+async fn ai_costs(State(st): State<Shared>, access: Access) -> R<crate::aichat::costs::Summary> {
+    let owner = crate::aichat::store::owner(&access);
+    Ok(Json(crate::aichat::costs::summary(&st, &owner, sees_all_costs(&access)).await?))
+}
+
+/// The organization's cost from the Claude Console (Admin API key, cached; never the key).
+async fn ai_costs_org(State(st): State<Shared>) -> R<crate::aichat::costs::Org> {
+    let ini = crate::settings::ElagerIni::load(st.elager_ini.clone())?;
+    Ok(Json(crate::aichat::costs::org(&ini).await))
 }
 
 /// The conversations of the camera chat of this user (newest first; `aichat::store`).
@@ -8229,6 +8255,31 @@ mod login_tests {
         parts.extensions.insert(Access::Session(crate::auth::SessionUser { id: 1, name: "Anna".into(), rolle: None, rechte: vec![], client: None }));
         let User(a) = User::from_request_parts(&mut parts, &st).await.unwrap_or_else(|_| panic!());
         assert_eq!(a.user, "Anna");
+    }
+
+    /// The Claude costs: the split per user only with `einstellungen` (or without a
+    /// login); the Admin API key never in an answer.
+    #[tokio::test]
+    async fn claude_costs_split_per_user_and_no_admin_key() {
+        use crate::auth::{Right, SessionUser};
+        let session = |rechte: Vec<Right>| Access::Session(SessionUser { id: 1, name: "Anna".into(), rolle: None, rechte, client: None });
+        assert!(!sees_all_costs(&session(vec![Right::Bestand])));
+        assert!(sees_all_costs(&session(vec![Right::Einstellungen])));
+        assert!(sees_all_costs(&Access::Local) && sees_all_costs(&Access::Token));
+        let dir = tempfile::tempdir().unwrap();
+        let ini = dir.path().join("ElageR.ini");
+        std::fs::write(&ini, format!("[KI]\nAdminKey=sk-ant-admin-geheim\nMonatslimit=10\nChatDatei={}\n[KI Claude]\nTyp=Anthropic\nUrl=http://127.0.0.1:9\nApiKey=sk-ant-api-geheim\nModell1=claude-opus-5-5\n", dir.path().join("chat.sqlite").display())).unwrap();
+        let mut st = state(crate::db::test_db(dir.path()).await, false, None);
+        Arc::get_mut(&mut st).unwrap().elager_ini = ini;
+        let Json(s) = ai_costs(State(st.clone()), session(vec![])).await.unwrap_or_else(|_| panic!());
+        let shown = serde_json::to_value(&s).unwrap();
+        assert_eq!(shown["configured"], true);
+        assert_eq!(shown["admin_key"], true);
+        assert_eq!(shown["limit"], 10.0);
+        assert!(shown["by_user"].is_null(), "{shown}");
+        assert!(!shown.to_string().contains("geheim"), "{shown}");
+        let Json(s) = ai_costs(State(st.clone()), session(vec![Right::Einstellungen])).await.unwrap_or_else(|_| panic!());
+        assert!(s.by_user.is_some());
     }
 
     /// Every write route of the router has an explicit right (or is read-only

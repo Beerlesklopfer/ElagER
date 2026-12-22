@@ -70,7 +70,13 @@
   // days the server keeps the conversations of the camera chat ([KI] ChatTage)
   let chatDays = $state('');
   let docsCtx = $state('');
-  let orig = $state({ docsOn: false, docsServer: '', docsModel: '', docsPages: '', docsCtx: '', chatDays: '' });
+  // Claude costs (aichat::costs): monthly limit in USD ([KI] Monatslimit) and the Admin API key of
+  // the Claude Console ([KI] AdminKey, write-only like ApiKey: never sent to the browser)
+  let costLimit = $state('');
+  let adminKey = $state('');
+  let adminKeySet = $state(false);
+  let removeAdminKey = $state(false);
+  let orig = $state({ docsOn: false, docsServer: '', docsModel: '', docsPages: '', docsCtx: '', chatDays: '', costLimit: '' });
   let origDefault = '';
   let nextId = 0;
   let saving = $state(false);
@@ -145,10 +151,14 @@
     origSearch = (first('KI', 'Suche')?.value ?? '').trim();
     search = origSearch;
     const dv = (k) => (first('KI', k)?.value ?? '').trim();
-    const o = { docsOn: ['1', 'true', 'yes'].includes(lc(dv('Belege'))), docsServer: dv('BelegeServer'), docsModel: dv('BelegeModell'), docsPages: dv('BelegeSeiten'), docsCtx: dv('BelegeKontext'), chatDays: dv('ChatTage') };
+    const o = { docsOn: ['1', 'true', 'yes'].includes(lc(dv('Belege'))), docsServer: dv('BelegeServer'), docsModel: dv('BelegeModell'), docsPages: dv('BelegeSeiten'), docsCtx: dv('BelegeKontext'), chatDays: dv('ChatTage'), costLimit: dv('Monatslimit') };
     orig = o;
     docsPages = o.docsPages;
     chatDays = o.chatDays;
+    costLimit = o.costLimit;
+    adminKey = '';
+    adminKeySet = !!first('KI', 'AdminKey')?.set;
+    removeAdminKey = false;
     docsCtx = o.docsCtx;
     docsOn = o.docsOn;
     docsServer = o.docsServer ? String(list.find((s) => lc(s.name) === lc(o.docsServer))?.id ?? 'raw') : '';
@@ -260,6 +270,9 @@
     if (String(docsPages ?? '').trim() !== orig.docsPages) out.push({ section: 'KI', key: 'BelegeSeiten', value: String(docsPages ?? '').trim() || null });
     if (String(chatDays ?? '').trim() !== orig.chatDays) out.push({ section: 'KI', key: 'ChatTage', value: String(chatDays ?? '').trim() || null });
     if (String(docsCtx ?? '').trim() !== orig.docsCtx) out.push({ section: 'KI', key: 'BelegeKontext', value: String(docsCtx ?? '').trim() || null });
+    if (String(costLimit ?? '').trim() !== orig.costLimit) out.push({ section: 'KI', key: 'Monatslimit', value: String(costLimit ?? '').trim() || null });
+    if (adminKey.trim()) out.push({ section: 'KI', key: 'AdminKey', value: adminKey.trim() });
+    else if (removeAdminKey && adminKeySet) out.push({ section: 'KI', key: 'AdminKey', value: null });
     return out;
   });
   $effect(() => { dirty = changes.length + renames.length; });
@@ -283,7 +296,11 @@
   const intIn = (v, min, max) => { const t = String(v ?? '').trim(); return !t || (/^\d+$/.test(t) && +t >= min && +t <= max); };
   const docsError = $derived(!intIn(docsPages, 1, 5) || !intIn(docsCtx, 4096, 1048576) ? t('aiset.docs_err') : '');
   const chatDaysError = $derived(!intIn(chatDays, 1, 3650) ? t('aiset.chat_days_err') : '');
-  const invalid = $derived(visible.some((s) => error(s)) || !!searchError || !!docsError || !!chatDaysError);
+  // an amount in USD like the server reads it (aichat::costs::limit): "20", "12,50", "12.50"
+  const amountOk = (v) => { const x = String(v ?? '').trim(); return !x || (/^\d+([.,]\d{1,2})?$/.test(x) && Number(x.replace(',', '.')) > 0); };
+  const costLimitError = $derived(!amountOk(costLimit) ? t('aiset.cost_limit_err') : '');
+  const adminKeyError = $derived(/[\s\r\n]/.test(adminKey.trim()) ? t('aiset.admin_key_err') : '');
+  const invalid = $derived(visible.some((s) => error(s)) || !!searchError || !!docsError || !!chatDaysError || !!costLimitError || !!adminKeyError);
 
   function add() {
     const s = { id: nextId++, section: '', saved: false, typ: 'openai', name: '', origName: '', url: '', ca: '', orig: { url: '', ca: '', typ: 'openai' }, keySet: false, key: '', removeKey: false, deleted: false, keys: [], models: [], legacyModel: '', maxNum: 0 };
@@ -748,6 +765,31 @@
     </div>
     {#if chatDaysError}<span class="bad small">{chatDaysError}</span>{/if}
     <span class="hint">{t('aiset.chat_days_hint')}</span>
+  </section>
+
+  <section class="panel">
+    <h3>{t('aiset.costs')}</h3>
+    <div class="row docs">
+      <label class="f" for={`${uid}-cost-limit`}>{t('aiset.cost_limit')} <span class="mono key">[KI] Monatslimit</span>
+        <input id={`${uid}-cost-limit`} type="text" inputmode="decimal" placeholder={t('aiset.cost_limit_none')} bind:value={costLimit} disabled={ro} title={roTitle} />
+      </label>
+      <div class="f">
+        <label for={`${uid}-admin-key`}>{t('aiset.admin_key')} <span class="mono key">[KI] AdminKey</span></label>
+        <div class="row">
+          <input id={`${uid}-admin-key`} type="password" class="grow" autocomplete="new-password" disabled={ro || removeAdminKey} title={roTitle} bind:value={adminKey}
+            placeholder={removeAdminKey ? t('aiset.key_removing') : adminKeySet ? t('aiset.key_set') : 'sk-ant-admin…'} />
+          {#if removeAdminKey}
+            <button type="button" class="btn small quiet" onclick={() => (removeAdminKey = false)}>{t('ini.undo')}</button>
+          {:else if adminKeySet}
+            <button type="button" class="btn small quiet danger" disabled={ro} title={roTitle} onclick={() => { removeAdminKey = true; adminKey = ''; }}>{t('aiset.key_remove')}</button>
+          {/if}
+        </div>
+        <span class="hint">{adminKeySet ? t('aiset.key_is_set') : t('aiset.key_not_set')}</span>
+      </div>
+    </div>
+    {#if costLimitError}<span class="bad small">{costLimitError}</span>{/if}
+    {#if adminKeyError}<span class="bad small">{adminKeyError}</span>{/if}
+    <span class="hint">{t('aiset.costs_hint')}</span>
   </section>
 
   {#if changes.length || renames.length}

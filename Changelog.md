@@ -4,6 +4,16 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-22 – Claude-Kosten in der Kopfleiste (`feat/claude-kosten`)
+
+- **Eigene Zählung:** Jede Antwort eines Servers mit `Typ=Anthropic` (KI-Chat „KI fragen“, OCR, Bildtest, Belege lesen) wird mit ihren Tokens (Eingabe, Ausgabe, Cache schreiben 5 min/1 h, Cache lesen) und dem Betrag nach der Preisliste im Code (Listenpreise vom 22.12.2026: Opus 5.5 4/20 $, Sonnet 5.5 2/10 $, Haiku 5.5 0,10/0,50 $ je MTok, dazu Fable 5.x, Opus 5, Sonnet 5; Cache laut Doku) gezählt: eine Zeile mit Zeit, Benutzer, Modell, Zweck, Tokens und USD in der Tabelle `claude_cost` der Chat-Datei (`chat.sqlite`, nicht die EleLa-Datenbank, keine DDL-Änderung), 400 Tage aufbewahrt. Unbekanntes Modell: nur Tokens, Betrag „unbekannt“, einmal Warnung im Log. Der Benutzer kommt aus der Anfrage; Arbeit ohne Anfrage (Mailabruf, MCP) zählt als „System“.
+- **Kopfleiste:** oben rechts „Claude 0,42 $ heute · 3,10 $ Monat“ (Tag und Monat nach Europe/Berlin), nur wenn ein Claude-Server eingerichtet ist; aktuell nach jeder Antwort (Änderungsmeldung `ai_cost` an alle Tabs) und beim Laden. Ein Klick zeigt die Aufteilung nach Modell, mit Recht `einstellungen` auch nach Benutzer (sonst Summen und der eigene Anteil).
+- **Monatslimit** `[KI] Monatslimit` (USD, leer = keins): ab 80 % gelb, ab 100 % rot; Fragen bleibt erlaubt.
+- **Organisation (Claude Console):** mit `[KI] AdminKey` (Admin-API-Schlüssel `sk-ant-admin…`, Geheimnis wie `ApiKey`: nur setzen oder löschen, nie angezeigt, nie geloggt) zeigt das Fenster die Kosten der ganzen Organisation von heute und vom Monat je Modell mit Datenstand (Usage and Cost Analytics API über das SDK, Feature `admin`; Daten 4–24 h alt; höchstens einmal je Stunde gefragt, Fehler 5 Minuten). Ohne Schlüssel ein Hinweis, wie man ihn anlegt.
+- **Schnittstellen:** `GET /api/ai/costs` (Summen, Aufteilung, Limit, Stufe) und `GET /api/ai/costs/org`; kein MCP-Werkzeug.
+- **Code:** `aichat::costs` (Preistabelle, Berechnung, Berliner Zeit, Zählung, Summen, Console-Abruf), Komponente `ClaudeCost`, Einstellungen → KI → „Claude-Kosten“. Tests: Preis je Modell mit Cache-Tokens und Langpreis von Haiku, Tag/Monat über Sommerzeitwechsel, Farbstufen, Zählung über den Chat mit Stellvertreter-API, Admin-Schlüssel in keiner Antwort, Console nur gegen einen Stellvertreter-Server.
+- **Doku:** Handbuch „KI und MCP“ Abschnitt „Claude-Kosten“, `elager.ini`-Referenz und Manpages (`[KI] Monatslimit`, `[KI] AdminKey`), Manpage `elager(1)` zur Chat-Datei; neue Texte in fünf Sprachen.
+
 ### 2026-12-22 – Linux-Pakete laufen wieder auf Debian 12 und 13 (`fix/linux-glibc-debian12`)
 
 - **Fehler in 0.5.0:** Die Linux-Pakete des Release 0.5.0 (`elager-0.5.0-linux-x86_64.tar.gz`, `.deb`, `.rpm`, ebenso `elager-cli`) wurden auf `ubuntu-latest` gebaut und brauchen glibc 2.43 („libm.so.6: version `GLIBC_2.43' not found“); sie starten weder auf Debian 13 (glibc 2.41) noch auf Debian 12 oder Ubuntu 24.04. Behoben ist das erst mit einem neuen Release 0.5.1, das noch aussteht.

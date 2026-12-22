@@ -24,6 +24,7 @@
 //!   (cut answer with a note), `pause_turn` (continued), `tool_use` (all results
 //!   of a turn in one user message, `is_error` for failures), `end_turn`.
 //! * The key never shows: errors go through `aichat::masked`.
+//! * Every answer is counted with its `usage` (`aichat::costs`).
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -112,7 +113,7 @@ pub(crate) fn client(ep: &Endpoint, timeout: Duration) -> Result<Client> {
 
 /// The key goes as `authorization: Bearer` (the SDK's way since API version
 /// 2026-10-21; the Claude API takes an API key there as well as in `x-api-key`).
-fn client_for(url: &str, key: &str, ca: Option<PathBuf>, timeout: Duration) -> Result<Client> {
+pub(crate) fn client_for(url: &str, key: &str, ca: Option<PathBuf>, timeout: Duration) -> Result<Client> {
     Client::builder()
         .api_key(key)
         .base_url(url.trim_end_matches('/'))
@@ -300,6 +301,7 @@ pub(super) async fn model_turn(st: &Shared, ini: &ElagerIni, ep: &Endpoint, mode
             params = params.tool_choice(BetaToolChoice::None(BetaToolChoiceNone::new()));
         }
         let mut reply = c.beta().messages().create(&params).await.map_err(|e| call_error(ep, e))?;
+        super::costs::note(&reply, "chat").await;
         if let Some(s) = served_by(&reply, model) {
             let n = format!("Antwort vom Ersatzmodell „{s}“ (Claude-Rückfall nach einer Ablehnung durch „{model}“).");
             if !notes.contains(&n) {
@@ -386,8 +388,9 @@ pub(crate) struct Answer {
 }
 
 /// One question with pictures (data URLs) to `model`: OCR, the image test and the
-/// reading of scanned documents (`belegocr`). `timeout` per request.
-pub(crate) async fn ask_once(ep: &Endpoint, model: &str, prompt: &str, images: &[String], timeout: Duration) -> Result<Answer> {
+/// reading of scanned documents (`belegocr`). `timeout` per request; `purpose`
+/// names it in the cost rows (`aichat::costs`).
+pub(crate) async fn ask_once(ep: &Endpoint, model: &str, prompt: &str, images: &[String], timeout: Duration, purpose: &str) -> Result<Answer> {
     let c = client(ep, timeout)?;
     let mut content = vec![json!({"type": "text", "text": prompt})];
     for u in images {
@@ -395,6 +398,7 @@ pub(crate) async fn ask_once(ep: &Endpoint, model: &str, prompt: &str, images: &
     }
     let params = base_params(ep, model, vec![json!({"role": "user", "content": content})], false)?;
     let reply = c.beta().messages().create(&params).await.map_err(|e| anyhow!(masked(format!("{e}"), ep.key.as_deref())))?;
+    super::costs::note(&reply, purpose).await;
     match reply.stop_reason {
         Some(BetaStopReason::Refusal) => bail!(refusal_text(ep, model, &reply)),
         Some(BetaStopReason::MaxTokens) => Ok(Answer { text: text_of(&reply), cut: true }),
@@ -697,6 +701,40 @@ mod tests {
         let m = seen[1].body["messages"].as_array().unwrap();
         assert_eq!(m.len(), 2, "pause_turn: the paused answer goes back as it is, nothing else");
         assert_eq!(m[1]["content"][0]["signature"], "p");
+    }
+
+    #[tokio::test]
+    async fn every_answer_is_counted_for_the_asking_user() {
+        let round = || {
+            let tool = message("claude-opus-5-5", json!([{"type": "tool_use", "id": "t1", "name": "search", "input": {"query": "LM358"}}]), "tool_use");
+            let mut answer = message("claude-opus-5-5", json!([{"type": "text", "text": "Ein LM358."}]), "end_turn");
+            answer.1["usage"] = json!({"input_tokens": 1000, "output_tokens": 500, "cache_creation_input_tokens": 2000, "cache_read_input_tokens": 3000});
+            [tool, answer]
+        };
+        let (url, _) = claude_server(round().into_iter().chain(round()).collect()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let st = chat_state(dir.path(), &format!("[KI]\nChatDatei={}\n[KI Claude]\nTyp=Anthropic\nUrl={url}\nApiKey=k-123\nModell1=claude-opus-5-5\n", dir.path().join("chat.sqlite").display())).await;
+        let mut changes = st.db.subscribe_changes();
+        // outside a request (and without a server state): not counted
+        chat(&st, ask()).await.unwrap();
+        assert!(changes.try_recv().is_err());
+        let r = super::super::costs::scoped("user:anna".into(), st.clone(), chat(&st, ask())).await.unwrap();
+        assert_eq!(r.reply, "Ein LM358.");
+        let s = super::super::costs::summary(&st, "user:anna", true).await.unwrap();
+        assert!(s.configured);
+        // both rounds: 10 in + 5 out, then 1000 in + 500 out + 2000 written + 3000 read (Opus 5.5)
+        let want = (10.0 * 4.0 + 5.0 * 20.0 + 1000.0 * 4.0 + 500.0 * 20.0 + 2000.0 * 5.0 + 3000.0 * 0.20) / 1e6;
+        assert!((s.total.today - want).abs() < 1e-12, "{s:?}");
+        assert!((s.own.month - want).abs() < 1e-12, "{s:?}");
+        assert_eq!(s.total.tokens_today, 15 + 6500);
+        assert_eq!(s.by_user.as_ref().unwrap()[0].name, "anna");
+        assert_eq!(s.by_model[0].name, "claude-opus-5-5");
+        // another user sees the totals, not anna's share
+        let other = super::super::costs::summary(&st, "user:bert", false).await.unwrap();
+        assert!((other.total.month - want).abs() < 1e-12 && other.own.month == 0.0 && other.by_user.is_none());
+        // the open tabs hear of it (names only)
+        let b = changes.try_recv().unwrap();
+        assert_eq!(b[0].kind, super::super::costs::CHANGE_KIND);
     }
 
     #[tokio::test]

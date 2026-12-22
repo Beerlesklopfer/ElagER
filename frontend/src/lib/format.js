@@ -24,6 +24,12 @@ export function euro(v) {
   return Number(v).toLocaleString(loc(), { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+/** An amount in US dollars with two decimals and the currency sign ("0,42 $", "$0.42"). */
+export function usd(v) {
+  if (v === null || v === undefined || v === '') return '';
+  return Number(v).toLocaleString(loc(), { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 /** A share 0..1 as whole percent ("78 %"), rounded down (99.6 % is no 100 %). */
 export function percent(v) {
   if (v === null || v === undefined || v === '') return '';

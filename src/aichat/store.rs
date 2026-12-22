@@ -24,6 +24,8 @@
 //!   `stored` executed, `discarded`), model, notices – never pictures:
 //!   messages are rebuilt from a list of known fields and every text that is a
 //!   data or blob URL is dropped.
+//! * Also in the file: the Claude cost rows (`aichat::costs`, table
+//!   `claude_cost`, kept 400 days).
 //! * Retention: `[KI] ChatTage` days (default 30) since the last change; the
 //!   server purges older conversations at start and once a day. At most
 //!   [`MAX_CONVERSATIONS`] per owner (a new one drops the oldest beyond), and
@@ -190,7 +192,7 @@ const RETRY_OPEN: Duration = Duration::from_secs(60);
 
 impl ChatStore {
     /// The open file, opened now if needed.
-    async fn pool(&self, st: &crate::api::AppState) -> Result<SqlitePool> {
+    pub(crate) async fn pool(&self, st: &crate::api::AppState) -> Result<SqlitePool> {
         let mut g = self.pool.lock().await;
         if let Some(p) = g.pool.as_ref() {
             return Ok(p.clone());
@@ -264,7 +266,11 @@ impl ChatStore {
     /// Drops the conversations older than `[KI] ChatTage`; the number dropped.
     pub async fn purge(&self, st: &crate::api::AppState) -> Result<u64> {
         let ini = ElagerIni::load(st.elager_ini.clone())?;
-        purge(&self.pool(st).await?, days(&ini), now()).await
+        let pool = self.pool(st).await?;
+        if let Err(e) = super::costs::purge(&pool, now()).await {
+            tracing::warn!("Claude-Kosten: alte Einträge nicht gelöscht: {e:#}");
+        }
+        purge(&pool, days(&ini), now()).await
     }
 }
 
@@ -322,6 +328,10 @@ pub async fn open(file: &Path) -> Result<SqlitePool> {
         // cards run once (store-in, transfer): 'running' while booking, then 'done' with the read-back
         "CREATE TABLE IF NOT EXISTS executed_card (owner TEXT NOT NULL, card_id TEXT NOT NULL, state TEXT NOT NULL, result TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, PRIMARY KEY (owner, card_id))",
     ] {
+        sqlx::query(sql).execute(&pool).await?;
+    }
+    // what ElagER spends on the Claude API (`aichat::costs`)
+    for sql in super::costs::DDL {
         sqlx::query(sql).execute(&pool).await?;
     }
     // the exclusive lock is taken with the first write: take it now
