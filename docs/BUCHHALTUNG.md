@@ -871,7 +871,11 @@ genanntes Konto (Kontenzuordnung, Handbuch „Firmendaten“, Schritt 8).
 ### Einlagern
 
 `orders::receive` – Bestellungen, Wareneingangs-Assistent, Kanban-Scan, REST,
-MCP `receive_order`. Bedingungen: Journal v43, eine am Eingangstag gültige
+MCP `receive_order` (nur mit `confirm: true`, sonst Vorschau
+`orders::receive_preview`; nennt der MCP-Client einen Benutzer, braucht ein
+Einlagern mit WE/RE-Buchung dessen Recht `einstellungen` –
+`orders::receive_as`, abgelehnt in `we_re::on_receipt_as` vor der ersten
+Buchung, Lücke L14). Bedingungen: Journal v43, eine am Eingangstag gültige
 Firmenversion, ein Lieferant und ein Preis. Dann bucht ElagER **in derselben
 Transaktion** wie die Lagerbewegung je Bewegung (bei Aufteilung ins
 Reservelager je Teil) einmal **Wareneingang an WE/RE-Verrechnung**:

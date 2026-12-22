@@ -88,6 +88,7 @@ Zeile, die Sie nutzen, gehört als eigene Zeile in Ihre
 | 22.12.2026 | – | 1.6, 2.6, 3.7, 3.8, 5, L20, L21, A17 | KI: „KI fragen“ im Kamerafenster (auch Claude API von Anthropic), Chatverlauf in eigener Datei, „Belege per KI lesen“ auch über Claude |
 | 22.12.2026 | – | 1.6, 3.8, L22 | Händler-Schnittstellen DigiKey und Mouser (Preis- und Produktabfrage) |
 | 22.12.2026 | – | 3.7, L7, L14 | Lücken nachgeführt: Sicherung ohne Ablage, KI-Werkzeuge ohne Bestätigung |
+| 22.12.2026 | – | 2.6.3, 3.7, 4.2, 5, L14 | Lücke L14 geschlossen: KI schreibt Entwürfe, Betriebsdaten, eigene Bankkonten, Adressen, Lieferantenangebote und das Einlagern nur mit Bestätigung (sonst Vorschau); Einlagern mit WE/RE-Buchung über die KI braucht bei genanntem Benutzer das Recht `einstellungen` |
 
 ---
 
@@ -641,8 +642,13 @@ aufgehoben. Die Liste „WE ohne Rechnung“ zeigt offene Eingänge mit Alter.
 In der EÜR zählt erst die Zahlung. Kontenwahl und EÜR-Behandlung: **vom
 Steuerberater prüfen**.
 
-Diese Buchungen entstehen beim Einlagern unter dem Recht `bestand`, nicht
-unter dem Buchhaltungsrecht `einstellungen` (siehe 4.2, L14).
+In der Oberfläche (und über die REST-API) entstehen diese Buchungen beim
+Einlagern unter dem Recht `bestand`, nicht unter dem Buchhaltungsrecht
+`einstellungen`: Einlagern ist Lagerarbeit, die Buchung folgt ihr
+zwangsläufig. Über die KI-Schnittstelle lagert ElagER nur mit ausdrücklicher
+Bestätigung ein (vorher zeigt die Vorschau die WE/RE-Buchung); nennt das
+KI-Programm einen Benutzer, braucht ein Einlagern mit WE/RE-Buchung dessen
+Recht `einstellungen` (siehe 3.7, 4.2, L14).
 
 **Ihre Angaben:** Wer lagert ein: [[…]]; Durchsicht „WE ohne Rechnung“:
 [[wer, wie oft]]
@@ -1026,17 +1032,31 @@ werden können, siehe 4.4).
   auch Vorkasse (`book_prepayment`), AfA (`book_depreciation`),
   Anlagenabgang (`dispose_asset`), Auftragsbestätigung (`confirm_customer_ab`)
   und die Änderungen am Kontenrahmen. Kein Werkzeug zum Festschreiben.
-  **Ohne Bestätigung** schreiben dagegen (Stand 22.12.2026):
-  Entwürfe von Rechnungen (`create_invoice`, `update_invoice_draft`,
-  `delete_invoice_draft`), Angeboten, Auftragsbestätigungen an Kunden und
-  Bestellungen (`create_purchase_order` vergibt dabei schon eine Nummer
-  `BE…`), die Betriebsdaten (`set_company`), eigene Bankkonten
-  (`set_bank_account`), Adressen (`create_address`, `update_address`),
-  Lieferantenangebote (`add_supplier_offer`, `update_supplier_offer`,
-  `delete_supplier_offer`) und das Einlagern (`receive_order`, bucht den
-  Wareneingang an WE/RE, siehe 2.6.3 und L14). Grundsatz: Was ausstellt,
-  bestätigt, versendet, freigibt, bucht oder storniert, braucht die
-  Bestätigung – mit der Ausnahme `receive_order`. Mit `--ai-readonly`
+  **Seit 22.12.2026 ebenfalls nur mit Bestätigung** (Lücke L14
+  geschlossen): Entwürfe von Rechnungen (`create_invoice`,
+  `update_invoice_draft`, `delete_invoice_draft`), Angeboten
+  (`create_offer`, `update_offer_draft`), Auftragsbestätigungen an Kunden
+  (`create_customer_ab`, `update_customer_ab_draft`) und Bestellungen
+  (`create_purchase_order`, vergibt die Nummer `BE…`), die Betriebsdaten
+  (`set_company`), eigene Bankkonten (`set_bank_account`), Adressen
+  (`create_address`, `update_address`), Lieferantenangebote
+  (`add_supplier_offer`, `update_supplier_offer`, `delete_supplier_offer`)
+  und das Einlagern (`receive_order`, bucht den Wareneingang an WE/RE,
+  siehe 2.6.3). Ohne Bestätigung schreiben diese Werkzeuge nichts und
+  liefern eine Vorschau dessen, was sie täten – beim Einlagern mit der
+  WE/RE-Buchung, die entstünde. Nennt das KI-Programm einen Benutzer
+  (`--user`) und ist die Anmeldung eingeschaltet, braucht ein Einlagern mit
+  WE/RE-Buchung zusätzlich dessen Recht `einstellungen`; ohne genannten
+  Benutzer gilt der Zugang der Instanz (Token oder dieser Rechner). Der
+  Benutzername ist eine Angabe des KI-Programms, keine Anmeldung, und
+  geprüft wird er nur bei `receive_order` – die übrigen buchenden
+  Werkzeuge schützt die Bestätigung, nicht ein Benutzerrecht.
+  **Weiter ohne Bestätigung** schreiben nur Werkzeuge, die nichts im
+  Journal buchen: Lager und Bauteile (`book_stock`, `transfer_stock`,
+  `set_stock_count`, `create_part`, `create_variant`,
+  `create_storage_place` u. a.), Bestellpositionen (`create_order`,
+  `update_order`, `set_order_status`), Projekte, Etiketten, Drucker und
+  Wissen. Mit `--ai-readonly`
   (bzw. `[Server] AiReadonly`) darf die KI nur lesen. Änderungen über die KI
   laufen unter einem eigenen Benutzernamen (Vorgabe „KI-Agent“). Was ein
   externes KI-Programm über diese Schnittstelle liest – auch Rechnungen,
@@ -1178,8 +1198,12 @@ Vor jedem Update ist eine Datensicherung zu machen.
   Kunden, Eingangsbelege, Vorkasse, Bankabgleich, Journal, Kontenrahmen,
   Anlagenverzeichnis und AfA, EÜR, DATEV) brauchen das Recht
   `einstellungen` – zum Lesen **und** zum Schreiben. Ausnahme: Einlagern und
-  Zurücknehmen eines Wareneingangs (Recht `bestand`) buchen WE/RE im Journal
-  (siehe 2.6.3).
+  Zurücknehmen eines Wareneingangs in der Oberfläche (Recht `bestand`)
+  buchen WE/RE im Journal (siehe 2.6.3). Über die KI-Schnittstelle braucht
+  ein Einlagern, das WE/RE bucht, bei genanntem Benutzer das Recht
+  `einstellungen` (siehe 3.7; der Name ist eine Angabe des KI-Programms,
+  keine Anmeldung). Wer die KI-Schnittstelle erreicht (Token oder dieser
+  Rechner), hat sonst die Rechte der Instanz.
 - Die Inventurliste herunterladen darf, wer das Lager sehen darf; das
   Exportprotokoll lesen nur `einstellungen`. Den KI-Chat nutzen braucht kein
   eigenes Recht, seine Karten buchen mit `bestand` (siehe 3.8);
@@ -1350,7 +1374,7 @@ nachgewiesen wird (GoBD Rz. 100–102).
 | SHA-256 der Dateien | Veränderung von Rechnungs-PDFs wird beim Abruf erkannt |
 | Festschreibung | keine Buchung in abgeschlossene Monate |
 | Rechte und Anmeldung | Buchhaltung nur mit Recht `einstellungen` (Ausnahme Wareneingang, siehe 4.2) |
-| KI nur mit Bestätigung | buchende, ausstellende, freigebende und versendende KI-Werkzeuge nur mit `confirm: true`, nie Festschreiben – außer Einlagern (`receive_order`, bucht WE/RE ohne Bestätigung, siehe L14) |
+| KI nur mit Bestätigung | buchende, ausstellende, freigebende und versendende KI-Werkzeuge nur mit `confirm: true`, nie Festschreiben; seit 22.12.2026 auch Entwürfe, Betriebsdaten, eigene Bankkonten, Adressen, Lieferantenangebote und Einlagern (`receive_order`, mit Vorschau der WE/RE-Buchung; nennt das KI-Programm einen Benutzer, nur mit dessen Recht `einstellungen` – der Name ist nicht angemeldet) – ohne Bestätigung nur Vorschau, nichts geschrieben (L14 geschlossen) |
 | Bankabgleich | Kontoauszug nicht doppelt einlesbar, Duplikate gemeldet, Buchung nur nach Bestätigung, Saldenabgleich gegen das Journal |
 | WE/RE-Verrechnung | Wareneingang ohne Rechnung bleibt sichtbar offen (Liste mit Alter), doppelte Buchung je Lagerbewegung abgewiesen |
 | Kontenrahmen | bebuchte Konten nur deaktivierbar; Typwechsel bebuchter Konten nur nach Rückfrage; Zuordnung auf deaktivierte oder unpassende Konten abgewiesen; Import und Abgleich erst mit Vorschau; Schutz vor Formeln in CSV-Dateien |
@@ -1403,7 +1427,7 @@ leistet. Jede Zeile braucht eine Regelung des Betriebs.
 | L11 | Keine Löschfunktion nach Fristablauf | [[Löschkonzept, frühestens nach Fristende]] |
 | L12 | Regelbesteuerung: keine Vorsteuerbuchung (Eingangsbelege werden abgewiesen), keine USt-Voranmeldung | [[entfällt bei § 19 UStG / anderes Verfahren]] |
 | L13 | Keine Bilanz, kein Jahresabschluss, kein Lohn; Anlagenverzeichnis nur mit der AfA-Art „digitales Wirtschaftsgut, 1 Jahr“ (keine lineare AfA); Anlagenverzeichnis ohne eigene Sperr-Trigger (3.4) | [[Steuerberatung / andere Software; Anlagen mit linearer AfA bei …]] |
-| L14 | Über die KI-Schnittstelle (MCP) schreiben einige Werkzeuge ohne Bestätigung: Rechnungs-, Angebots-, AB- und Bestellentwürfe (`create_invoice`, `update_invoice_draft` u. a.), Betriebsdaten (`set_company`), eigene Bankkonten (`set_bank_account`), Adressen (`create_address`, `update_address`), Lieferantenangebote und Einlagern (`receive_order`). Einlagern bucht Wareneingang an WE/RE im Journal und braucht nur das Recht `bestand`, nicht das Buchhaltungsrecht | [[`--ai-readonly` / KI nur unter Aufsicht; wer einlagern darf; Durchsicht Betriebsdaten und „WE ohne Rechnung“, 5]] |
+| L14 | **Geschlossen ab 22.12.2026** (ElagER nach 0.5.1): Über die KI-Schnittstelle (MCP) schreiben Entwürfe von Rechnungen, Angeboten, Auftragsbestätigungen und Bestellungen, Betriebsdaten, eigene Bankkonten, Adressen, Lieferantenangebote und das Einlagern nur noch mit `confirm: true` (sonst Vorschau, siehe 3.7). Es bleibt: Lager-, Bauteil- und Bestellpositions-Werkzeuge schreiben ohne Bestätigung (sie buchen nichts im Journal); Einlagern in der Oberfläche bucht WE/RE unter dem Recht `bestand`; über die KI gilt der Zugang der Instanz (Token, dieser Rechner); der vom KI-Programm genannte Benutzer ist nicht angemeldet und wird nur bei `receive_order` auf `einstellungen` geprüft | [[ältere ElagER-Version: `--ai-readonly` / KI nur unter Aufsicht; wer einlagern darf; Durchsicht „WE ohne Rechnung“, 5]] |
 | L15 | DATEV-Format ohne Spezifikation umgesetzt, Import noch nicht geprüft | [[Prüfung durch Steuerberatung, Anlage A9]] |
 | L16 | Zeilen der Anlage EÜR nur nach Bezeichnung; Kontennummern einzelner Buchungsfälle „Steuerberater prüft“ | [[Abstimmung mit Steuerberatung, Anlage A3]] |
 | L17 | Zeitstempel kommen von der Uhr von Server und Datenbank | [[Zeitsynchronisation (NTP) auf beiden]] |

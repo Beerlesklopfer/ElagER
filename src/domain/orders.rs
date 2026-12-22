@@ -794,13 +794,70 @@ pub struct Received {
     pub ausgleich: Vec<super::we_re::Settled>,
 }
 
+/// Packs to receive (given, else the open rest), pieces per pack and the
+/// column prefix of the chosen supplier of order line `o`.
+fn receipt_quantity(o: &Row, menge: Option<f64>) -> Result<(f64, f64, &'static str)> {
+    let bestellt = o.float("menge").unwrap_or(0.0);
+    let schon = o.float("lager_mengevpesum").unwrap_or(0.0);
+    let menge = menge.unwrap_or((bestellt - schon).max(0.0));
+    if menge <= 0.0 {
+        return Err(conflict("Für diese Bestellposition ist nichts mehr offen"));
+    }
+    let pre = if o.int("uselief12") == Some(2) { "lief2_" } else { "lief1_" };
+    let vpe = o
+        .float(&format!("{pre}mengevpe"))
+        .or(o.float("lief_mengevpe"))
+        .filter(|v| *v > 0.0)
+        .unwrap_or(1.0);
+    Ok((menge, vpe, pre))
+}
+
+/// What [`receive`] of order line `id` would do (preview of MCP
+/// `receive_order`, gap L14): writes nothing.
+#[derive(Debug, Serialize)]
+pub struct ReceivePreview {
+    pub bestellposition: i64,
+    pub variante_id: Option<i64>,
+    /// packs (VPE) and pieces that would be received
+    pub menge: f64,
+    pub stueck: f64,
+    pub bestellt: f64,
+    pub schon_eingelagert: f64,
+    /// the WE/RE booking it would make
+    pub we_re: super::we_re::ReceiptPreview,
+}
+
+pub async fn receive_preview(db: &Db, id: i64, r: &Receive) -> Result<ReceivePreview> {
+    let o = crud::get(db, "bestellen", id).await?.ok_or_else(|| not_found(format!("Bestellposition #{id} nicht gefunden")))?;
+    if o.int("bauteilvariante_id").is_none() {
+        return Err(invalid("Bestellposition hat keine Variante – Einlagern nicht möglich"));
+    }
+    let (menge, vpe, _) = receipt_quantity(&o, r.menge)?;
+    Ok(ReceivePreview {
+        bestellposition: id,
+        variante_id: o.int("bauteilvariante_id"),
+        menge,
+        stueck: menge * vpe,
+        bestellt: o.float("menge").unwrap_or(0.0),
+        schon_eingelagert: o.float("lager_mengevpesum").unwrap_or(0.0),
+        we_re: super::we_re::receipt_preview(db, id, menge * vpe).await?,
+    })
+}
+
 /// „In Lager buchen“: Stück = Menge × VPE, Status eingelagert/Teillieferung,
 /// Einkaufspreis der Variante als gewichteter Mittelwert.
 pub async fn receive(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Received> {
-    super::stock::retrying(|| receive_once(db, actor, id, r)).await
+    receive_as(db, actor, id, r, true).await
 }
 
-async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Received> {
+/// [`receive`]; with `may_book` false a receipt that would book WE/RE is
+/// refused (`Forbidden`, nothing written): MCP for a user without the
+/// accounting right (gap L14).
+pub async fn receive_as(db: &Db, actor: &Actor, id: i64, r: &Receive, may_book: bool) -> Result<Received> {
+    super::stock::retrying(|| receive_once(db, actor, id, r, may_book)).await
+}
+
+async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive, may_book: bool) -> Result<Received> {
     let mut tx = db.begin_stock(&actor.user).await?;
     // Its sent purchase order first (WE/RE; as purchase_order::mark_sent),
     // then the locked read: a second receive of the same line waits and then
@@ -815,17 +872,7 @@ async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Re
         .ok_or_else(|| invalid("Bestellposition hat keine Variante – Einlagern nicht möglich"))?;
     let bestellt = o.float("menge").unwrap_or(0.0);
     let schon = o.float("lager_mengevpesum").unwrap_or(0.0);
-    let menge = r.menge.unwrap_or((bestellt - schon).max(0.0));
-    if menge <= 0.0 {
-        return Err(conflict("Für diese Bestellposition ist nichts mehr offen"));
-    }
-    let lief2 = o.int("uselief12") == Some(2);
-    let pre = if lief2 { "lief2_" } else { "lief1_" };
-    let vpe = o
-        .float(&format!("{pre}mengevpe"))
-        .or(o.float("lief_mengevpe"))
-        .filter(|v| *v > 0.0)
-        .unwrap_or(1.0);
+    let (menge, vpe, pre) = receipt_quantity(&o, r.menge)?;
     let stueck = menge * vpe;
     // Stückpreis: E-Preis je VPE / VPE, abzüglich Rabatt.
     let ep_vpe = o.float(&format!("{pre}epreis"));
@@ -903,7 +950,7 @@ async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Re
             .collect(),
         None => vec![super::we_re::Movement { bewegung_id: booking.bewegung_id, stueck }],
     };
-    let fibu = super::we_re::on_receipt(&mut tx, actor, &o, &moves, today()).await?;
+    let fibu = super::we_re::on_receipt_as(&mut tx, actor, &o, &moves, today(), may_book).await?;
     let summe = schon + menge;
     let status = if summe + 1e-9 >= bestellt { BEST_EINGELAGERT } else { BEST_TEILLIEFERUNG };
     crud::update(
