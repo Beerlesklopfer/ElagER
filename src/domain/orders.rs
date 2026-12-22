@@ -794,8 +794,6 @@ pub struct Received {
     pub ausgleich: Vec<super::we_re::Settled>,
 }
 
-/// „In Lager buchen“: Stück = Menge × VPE, Status eingelagert/Teillieferung,
-/// Einkaufspreis der Variante als gewichteter Mittelwert.
 /// Packs to receive (given, else the open rest), pieces per pack and the
 /// column prefix of the chosen supplier of order line `o`.
 fn receipt_quantity(o: &Row, menge: Option<f64>) -> Result<(f64, f64, &'static str)> {
@@ -829,7 +827,7 @@ pub struct ReceivePreview {
     pub we_re: super::we_re::ReceiptPreview,
 }
 
-pub async fn receive_preview(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<ReceivePreview> {
+pub async fn receive_preview(db: &Db, id: i64, r: &Receive) -> Result<ReceivePreview> {
     let o = crud::get(db, "bestellen", id).await?.ok_or_else(|| not_found(format!("Bestellposition #{id} nicht gefunden")))?;
     if o.int("bauteilvariante_id").is_none() {
         return Err(invalid("Bestellposition hat keine Variante – Einlagern nicht möglich"));
@@ -842,10 +840,12 @@ pub async fn receive_preview(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Re
         stueck: menge * vpe,
         bestellt: o.float("menge").unwrap_or(0.0),
         schon_eingelagert: o.float("lager_mengevpesum").unwrap_or(0.0),
-        we_re: super::we_re::receipt_preview(db, actor, id, menge * vpe).await?,
+        we_re: super::we_re::receipt_preview(db, id, menge * vpe).await?,
     })
 }
 
+/// „In Lager buchen“: Stück = Menge × VPE, Status eingelagert/Teillieferung,
+/// Einkaufspreis der Variante als gewichteter Mittelwert.
 pub async fn receive(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Received> {
     receive_as(db, actor, id, r, true).await
 }

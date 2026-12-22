@@ -1368,8 +1368,22 @@ async fn unconfirmed(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Re
                 None => None,
             }
         }
+        "create_address" => {
+            let d = adr_data(a)?;
+            if !matches!(d.get("bezeichnung"), Some(Value::Text(_))) {
+                return Err(domain::invalid("Parameter name fehlt"));
+            }
+            check_adr_lengths(db, &d).await?;
+            adr_emails_arg(a)?;
+            None
+        }
         "update_address" => {
             let id = need_i(a, "address_id")?;
+            let d = adr_data(a)?;
+            if d.is_empty() && adr_emails_arg(a)?.is_none() {
+                return Err(domain::invalid("Keine Felder zum Ändern angegeben"));
+            }
+            check_adr_lengths(db, &d).await?;
             Some(serde_json::to_value(misc::strip_secrets(crate::db::crud::get(db, "adr", id).await?.ok_or_else(|| domain::not_found(format!("Adresse #{id} nicht gefunden")))?))?)
         }
         "update_supplier_offer" | "delete_supplier_offer" => {
@@ -1382,7 +1396,7 @@ async fn unconfirmed(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Re
             crate::db::crud::get(db, "bauteilvariante", vid).await?.ok_or_else(|| domain::not_found(format!("Variante #{vid} nicht gefunden")))?;
             None
         }
-        "receive_order" => Some(serde_json::to_value(orders::receive_preview(db, actor, need_i(a, "order_id")?, &orders::Receive { menge: arg_f(a, "quantity"), ..Default::default() }).await?)?),
+        "receive_order" => Some(serde_json::to_value(orders::receive_preview(db, need_i(a, "order_id")?, &orders::Receive { menge: arg_f(a, "quantity"), ..Default::default() }).await?)?),
         _ => None,
     };
     let mut plan = json!({"angaben": angaben});
@@ -4835,6 +4849,8 @@ mod tests {
             let (err, t) = as_user("Lea", args).await;
             assert!(err && t.contains("Einstellungen"), "{t}");
         }
+        let (err, t) = as_user("Unbekannt", json!({"order_id": line, "quantity": 1, "confirm": true})).await;
+        assert!(err && t.contains("Einstellungen"), "{t}");
         assert_eq!((journal().await, moves().await), (j0, m0), "nothing received, nothing booked");
         // without a price nothing is booked: the warehouse user may receive it
         let free = line_at(&db, &f, 1.0, 1.0, None, "L14-0").await;

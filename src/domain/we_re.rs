@@ -343,8 +343,9 @@ pub struct ReceiptPreview {
     pub hinweis: Option<String>,
 }
 
-pub async fn receipt_preview(db: &Db, actor: &Actor, id: i64, pieces: f64) -> Result<ReceiptPreview> {
-    let mut tx = db.begin(&actor.user).await?;
+pub async fn receipt_preview(db: &Db, id: i64, pieces: f64) -> Result<ReceiptPreview> {
+    // reads only: no write lock
+    let mut tx = db.begin_read().await?;
     let line = crud::get_tx(&mut tx, "bestellen", id).await?.ok_or_else(|| not_found(format!("Bestellposition #{id} nicht gefunden")))?;
     let datum = super::today();
     let out = match prepare_receipt(&mut tx, &line, datum).await? {
@@ -367,13 +368,14 @@ pub async fn receipt_preview(db: &Db, actor: &Actor, id: i64, pieces: f64) -> Re
 /// receipt: everything a booking needs (company version, supplier, price,
 /// account mapping, two different accounts, VAT rate, a valid year for the
 /// number range) is checked before the first write, and a missing part is a
-/// warning in the answer. Only a database error aborts the receipt – and,
-/// with `may_book` false (MCP user without the accounting right, gap L14),
-/// a receipt that would book: refused, nothing written.
+/// warning in the answer. Only a database error aborts the receipt.
 pub(crate) async fn on_receipt(tx: &mut Tx, actor: &Actor, line: &Row, moves: &[Movement], datum: NaiveDate) -> Result<Outcome> {
     on_receipt_as(tx, actor, line, moves, datum, true).await
 }
 
+/// [`on_receipt`]; with `may_book` false (MCP user without the accounting
+/// right, gap L14) a receipt that would book is refused before the first
+/// booking (`Forbidden`; the caller's transaction is dropped, nothing written).
 pub(crate) async fn on_receipt_as(tx: &mut Tx, actor: &Actor, line: &Row, moves: &[Movement], datum: NaiveDate, may_book: bool) -> Result<Outcome> {
     let mut out = Outcome::default();
     let Prepared { small, info, adr, unit, chart, goods, clearing } = match prepare_receipt(tx, line, datum).await? {

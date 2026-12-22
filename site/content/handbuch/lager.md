@@ -136,7 +136,7 @@ Weitere Fälle:
 - **Versandprotokoll:** Jeder Versuch steht bei der Bestellung, auch Fehlversuche.
 - Auf einem Server im offenen Netz (ohne Token und ohne Benutzer) ist das Versenden gesperrt.
 
-Betreff und Text der Mail stellt man unter Einstellungen → Betrieb ein ([E-Mail-Vorlagen]({{< relref "firmendaten.md#schritt-7-e-mail-vorlagen" >}})). Die KI hat dafür `list_purchase_orders`, `create_purchase_order` (nur mit `confirm: true`, ohne eine Vorschau), `purchase_order_pdf` und `send_purchase_order_email` (nur mit `confirm: true`, mit `finish: true` für „Versand abschließen“).
+Betreff und Text der Mail stellt man unter Einstellungen → Betrieb ein ([E-Mail-Vorlagen]({{< relref "firmendaten.md#schritt-7-e-mail-vorlagen" >}})). Die KI hat dafür `list_purchase_orders`, `create_purchase_order` (nur mit `confirm: true`; ohne liefert es eine Vorschau), `purchase_order_pdf` und `send_purchase_order_email` (nur mit `confirm: true`, mit `finish: true` für „Versand abschließen“).
 
 ### Auftragsbestätigungen abholen
 
