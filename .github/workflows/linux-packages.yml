@@ -41,6 +41,12 @@ on:
 permissions:
   contents: read
 
+# pull requests: a new push cancels the running build; called by release.yml
+# the group is the run itself (no cancelling, no waiting)
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('linux-packages-{0}', github.ref) || format('linux-packages-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 defaults:
   run:
     shell: bash

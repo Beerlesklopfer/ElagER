@@ -29,7 +29,7 @@ einleitung2: |
 
 ### Debian and Ubuntu (apt) {#debian-und-ubuntu-apt}
 
-**Linux systems:** the Linux packages (`.deb`, `.rpm`, `.tar.gz`) need glibc 2.36 or newer; the oldest supported system is Debian 12 (bookworm). So they run on Debian 12 and 13, Ubuntu 24.04 and newer, Fedora 37 and newer and RHEL, AlmaLinux and Rocky Linux 10; not on RHEL 9 or Ubuntu 22.04. The Linux packages of 0.5.0 need glibc 2.43 by mistake and therefore start on none of these systems; from 0.5.1 on glibc 2.36 applies again.
+**Linux systems:** the Linux packages (`.deb`, `.rpm`, `.tar.gz`) need glibc 2.36 or newer; the oldest supported system is Debian 12 (bookworm). So they run on Debian 12 and 13, Ubuntu 24.04 and newer, Fedora 37 and newer and RHEL, AlmaLinux and Rocky Linux 10; not on RHEL 9 or Ubuntu 22.04. The Linux packages of 0.5.0 need glibc 2.43 by mistake and therefore neither install nor start on Debian 12/13, Ubuntu 24.04 or RHEL 10; from 0.5.1 on glibc 2.36 applies again.
 
 Package repository with signed packages. Put the key into `/etc/apt/keyrings` and add the repository as a `.sources` file:
 

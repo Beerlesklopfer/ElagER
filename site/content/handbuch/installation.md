@@ -18,7 +18,7 @@ Dieses Kapitel richtet einen zentralen ElagER-Server hinter nginx ein und danach
 | Fedora, RHEL und Verwandte | `elager`, `elager-cli` (`.rpm`, dnf) | Fedora 37, RHEL/AlmaLinux/Rocky Linux 10 |
 | andere Linux-Systeme (x86_64) | `.tar.gz` | glibc 2.36 |
 
-Maßgeblich unter Linux ist die C-Bibliothek: Die Programme werden auf Debian 12 gebaut und brauchen glibc 2.36 oder neuer (`ldd --version` zeigt die eigene). RHEL 9 (glibc 2.34) und Ubuntu 22.04 (2.35) sind deshalb zu alt. Ausnahme: Die Linux-Pakete des Release 0.5.0 wurden versehentlich gegen glibc 2.43 gebaut und starten mit der Meldung `version 'GLIBC_2.43' not found` auch auf Debian 13 und Ubuntu 24.04 nicht; ab 0.5.1 gilt wieder die Tabelle.
+Maßgeblich unter Linux ist die C-Bibliothek: Die Programme werden auf Debian 12 gebaut und brauchen glibc 2.36 oder neuer (`ldd --version` zeigt die eigene). RHEL 9 (glibc 2.34) und Ubuntu 22.04 (2.35) sind deshalb zu alt. Ausnahme: Die Linux-Pakete des Release 0.5.0 wurden versehentlich gegen glibc 2.43 gebaut: Die Pakete lassen sich auf Debian 12/13 und Ubuntu 24.04 nicht installieren (Abhängigkeit `libc6 (>= 2.43)`), das Archiv startet dort mit der Meldung `version 'GLIBC_2.43' not found` nicht; ab 0.5.1 gilt wieder die Tabelle.
 
 ## Einzelplatz
 

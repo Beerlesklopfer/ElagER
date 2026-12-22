@@ -30,7 +30,7 @@ shopt -u nullglob
 
 step "System"
 cat /etc/debian_version
-ldd --version | head -n1
+getconf GNU_LIBC_VERSION
 
 step "Pakete installieren: ${debs[*]##*/}"
 export DEBIAN_FRONTEND=noninteractive
@@ -56,18 +56,20 @@ cat >"$work/in.jsonl" <<'JSON'
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
 JSON
+# The MCP instance starts `elager serve` in the background (no running
+# instance) and waits for it; give a cold container more time than the 30 s.
+export ELAGER_START_WAIT=90
+serverlog="${XDG_STATE_HOME:-$HOME/.local/state}/elager/elager.log"
+fail() { cat "$work/out.jsonl" "$work/err.log" >&2; [[ -f $serverlog ]] && tail -n 50 "$serverlog" >&2; die "$*"; }
 # stdout to a file: a background server started by the MCP instance must not
 # hold a pipe open that this script waits on
 rc=0
 timeout 120 elager --db "sqlite://$db" --ai-readonly mcp <"$work/in.jsonl" >"$work/out.jsonl" 2>"$work/err.log" || rc=$?
-if [[ $rc -ne 0 ]]; then
-    cat "$work/err.log" >&2
-    die "elager mcp endete mit $rc"
-fi
+[[ $rc -eq 0 ]] || fail "elager mcp endete mit $rc"
 grep -q '"id":1' "$work/out.jsonl" && grep -q '"serverInfo"' "$work/out.jsonl" \
-    || { cat "$work/out.jsonl" "$work/err.log" >&2; die "keine Antwort auf initialize"; }
+    || fail "keine Antwort auf initialize"
 grep '"id":2' "$work/out.jsonl" | grep -q '"tools":\[{' \
-    || { cat "$work/out.jsonl" "$work/err.log" >&2; die "tools/list ohne Werkzeuge"; }
+    || fail "tools/list ohne Werkzeuge"
 n=$(grep '"id":2' "$work/out.jsonl" | grep -o '"name":"[a-z_]*"' | wc -l)
 echo "initialize beantwortet, tools/list: $n Namen"
 [[ $n -ge 10 ]] || die "tools/list liefert nur $n Namen"
