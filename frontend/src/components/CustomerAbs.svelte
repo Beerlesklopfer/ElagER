@@ -200,6 +200,8 @@
     try {
       const r = await api.post(`/sales/customer-abs/${ab.id}/confirm`, { confirm: true });
       toast(t('cab.confirmed', { nr: r.nummer }));
+      // material not covered (others confirmed earlier hold it): confirmed all the same
+      if (r.warnung) toast(r.warnung, 'warn', 10000);
       await open(ab.id);
       load();
     } catch (err) { fail(err); } finally { busy = false; }

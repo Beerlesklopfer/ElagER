@@ -4,6 +4,14 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-22 – Reservierungen beim Bauteil und im Lager (`feat/reservierung-sichtbar`)
+
+- **Sichtbar beim Bauteil:** Was bestätigte Auftragsbestätigungen reservieren (seit #224 nur im Abschnitt „Material“ der AB zu sehen), zeigt der Reiter Varianten je Variante unter „Verfügbar“: **reserviert** und **frei** (verfügbarer Bestand minus offene Reservierungen, rot bei mehr reserviert als da) und die ABs mit Nummer (Link), Kunde und Stückzahl. Die Bauteilliste nennt „reserviert …“ unter dem Bestand, das Lager „reserviert … · frei …“ unter der Menge eines Platzes (ganze Variante, ABs im Tooltip). Es wird weiterhin nichts gebucht, EleLas `MengeRes` bleibt unberührt; keine DDL-Änderung.
+- **Warnung statt Sperre:** Eine Entnahme (`POST /api/stock/book`, MCP `book_stock`, Dialog Ausbuchen), die das Freie unter null drückt, wird gebucht und trägt `warnung` mit den ABs („Reserviert für AB2026-0003 (Kunde): 5 Stück“); der Dialog warnt schon vor dem Buchen. Entnahmen für das Projekt einer AB verbrauchen deren Reservierung und werden für sie nicht gewarnt. Bestätigen einer AB, deren Material nicht reicht, meldet `warnung` „Material nicht gedeckt …“ mit den früher bestätigten ABs, die den Bestand halten.
+- **Schnittstellen:** neu `GET /api/stock/reservations?variant_id=`; `GET /api/parts/{id}` (Varianten), `GET /api/parts`, `GET /api/boxes/{id}/contents` und MCP `get_part`/`box_contents` tragen `ab_reserviert`, `ab_frei`, `ab_auftraege`. AB-Nummer und Kunde sind Verkaufsdaten: Angemeldete ohne Recht `einstellungen` und der KI-Chat im Kamera-Fenster sehen nur Stückzahlen, die Warnung nennt dann keine AB.
+- **Code:** `domain::ab_reservation` (Reservierungen je Variante aus den offenen Ansprüchen von `domain::customer_ab`), Komponente `ReservedNote`; Tests für mehrere ABs, Verbrauch durch Projekt-Entnahme, Freigabe bei Storno und Rechnung, Warnung bei Über-Entnahme und keine für das eigene Projekt.
+- **Doku:** Handbuch Auftragsbestätigungen (der Satz „bucht nichts“ nennt jetzt die Reservierung; neuer Absatz zur Anzeige und Warnung, REST, MCP) und Lager; neue Texte in fünf Sprachen.
+
 ### 2026-12-22 – Inventurliste als Nachweis (`feat/inventur-nachweis`)
 
 - **Downloads XLSX, PDF und JSON** neben CSV: `GET /api/stock/value.xlsx` (Blatt „Übersicht“ mit Kopf und Summen je Kiste, Blatt „Lagerplätze“ mit Zwischensumme je Kiste und Gesamtsumme, Zahlen als Zahlen, Beträge im €-Format; Bibliothek `rust_xlsxwriter`, MIT/Apache-2.0), `GET /api/stock/value.pdf` (Typst wie die Rechnung, A4 quer, nach Kisten gruppiert, Legende, Ort/Datum/Unterschrift) und `GET /api/stock/value.json` (Liste mit Kopf als Datei); dieselben Parameter `kiste`, `filter`, `seit` wie die CSV, dasselbe Recht wie die Ansicht. Die Ansicht Inventur hat dafür die Knöpfe CSV, XLSX, JSON, PDF und zeigt die beiden Vergleichswerte.

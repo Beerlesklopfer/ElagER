@@ -14,6 +14,7 @@
   import FormDialog from '../components/FormDialog.svelte';
   import StockDialog from '../components/StockDialog.svelte';
   import ReserveNote from '../components/ReserveNote.svelte';
+  import ReservedNote from '../components/ReservedNote.svelte';
   import ReserveRefill from '../components/ReserveRefill.svelte';
   import AuditTable from '../components/AuditTable.svelte';
   import DocLink from '../components/DocLink.svelte';
@@ -560,7 +561,7 @@
                     {#each statusOpts as o}<option value={o.value}>{o.label}</option>{/each}
                   </select>{/if}</td>
                   <td class="num mono">{qty(v.menge)}{#if v.menge_min > 0}<div class="muted small">min {qty(v.menge_min)}</div>{/if}</td>
-                  <td class="num mono">{qty(v.menge_verfuegbar)}</td>
+                  <td class="num mono">{qty(v.menge_verfuegbar)}<ReservedNote r={v} /></td>
                   {#if sheetCounts}<td class="num">{#if v.datenblaetter != null}<button type="button" class="btn small quiet mono sheetn" class:none={!v.datenblaetter} onclick={() => showSheets(v)} title={t('variant.sheets_hint', { own: v.datenblaetter_eigen ?? 0, part: v.datenblaetter_bauteil ?? 0 })} aria-label={`${t('part.tab.datasheets')}: ${v.datenblaetter} – ${vlabel(v)}`}>{v.datenblaetter}</button>{/if}</td>{/if}
                   <td class="num rowbtns">
                     <button class="btn small quiet" onclick={() => stock('in', null, v)}>{t('storage.book_in')}</button>

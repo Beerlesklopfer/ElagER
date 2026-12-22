@@ -17,6 +17,7 @@
   import PhotoManager from '../components/PhotoManager.svelte';
   import StockDialog from '../components/StockDialog.svelte';
   import ReserveNote from '../components/ReserveNote.svelte';
+  import ReservedNote from '../components/ReservedNote.svelte';
   import ReserveRefill from '../components/ReserveRefill.svelte';
   import PutAway from '../components/PutAway.svelte';
   import { parseSize, formatSize } from '../lib/boxsize.js';
@@ -739,7 +740,7 @@
                 <td><span class="mono">{e.lagernr ?? ''}</span>{#if e.lagerposx} <span class="muted mono">({e.lagerposx}/{e.lagerposy})</span>{/if}{#if labels.form[e.id]}<input id={`${uid}-label-${e.id}`} class="ie lbl small" type="text" form={formId} bind:value={labels.form[e.id].bezeichnung} aria-label={`${t('storage.content_label')} ${e.lagernr ?? ''}`} placeholder={t('storage.content_label')} title={t('storage.content_label_hint')} />{/if}</td>
                 <td><span class="withpic"><Photo id={pic(e)} alt={e.bauteil} /><a href={`#/parts/${e.bauteil_id}`} onclick={partClick(e.bauteil_id, refresh, trailFor(cellOf(e), e))}><strong>{e.bauteil}</strong></a></span></td>
                 <td>{e.variante ?? ''} <span class="muted">{e.gehause ?? ''}</span>{#if e.artikelnr}<div class="mono muted small">{e.artikelnr}</div>{/if}</td>
-                <td class="num mono strong">{qty(e.menge)}<ReserveNote {e} onrefill={refill} /></td>
+                <td class="num mono strong">{qty(e.menge)}<ReserveNote {e} onrefill={refill} /><ReservedNote r={e} compact /></td>
                 <td class="num mono">{e.mengemin ? qty(e.mengemin) : ''}</td>
                 <td class="num mono" class:muted={e.preis_stueck == null} title={priceTitle(e)}>{e.preis_stueck != null ? euro(e.wert) : '–'}</td>
                 <td class="num rowbtns">
@@ -806,7 +807,7 @@
               <td><span class="withpic"><Photo id={pic(e)} alt={e.bauteil} /><a href={`#/parts/${e.bauteil_id}`} onclick={partClick(e.bauteil_id, refresh, trailFor(drawer, e))}><strong>{e.bauteil}</strong></a></span>
                 {#if labels.form[e.id]}<input id={`${uid}-dlabel-${e.id}`} class="ie lbl small" type="text" form={formId} bind:value={labels.form[e.id].bezeichnung} aria-label={`${t('storage.content_label')} ${e.lagernr ?? ''}`} placeholder={t('storage.content_label')} title={t('storage.content_label_hint')} />{/if}</td>
               <td>{e.variante ?? ''} <span class="muted">{e.gehause ?? ''}</span>{#if e.artikelnr}<div class="mono muted small">{e.artikelnr}</div>{/if}</td>
-              <td class="num mono strong">{qty(e.menge)}<ReserveNote {e} onrefill={refill} /></td>
+              <td class="num mono strong">{qty(e.menge)}<ReserveNote {e} onrefill={refill} /><ReservedNote r={e} compact /></td>
               <td class="num mono">{e.mengemin ? qty(e.mengemin) : ''}</td>
               <td class="num mono" class:muted={e.preis_stueck == null} title={priceTitle(e)}>{e.preis_stueck != null ? euro(e.wert) : '–'}</td>
               <td class="num rowbtns">

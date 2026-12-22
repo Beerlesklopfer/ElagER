@@ -235,6 +235,8 @@ pub async fn box_contents(db: &Db, id: Option<i64>) -> Result<Vec<Row>> {
             .map(|p| (p.bauteilkiste_id, p))
             .collect();
     super::reserve::annotate_places(db, &mut rows).await?;
+    // per variant: reserved for confirmed order confirmations and free
+    super::ab_reservation::annotate(db, &mut rows, "bauteilvariante_id").await?;
     for r in rows.iter_mut() {
         let Some(p) = r.int("id").and_then(|i| values.remove(&i)) else { continue };
         r.insert("preis_stueck".into(), Value::from(p.preis_stueck));

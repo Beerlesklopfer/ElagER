@@ -385,6 +385,94 @@ async fn withdrawals_consume_the_claims() {
 }
 
 #[tokio::test]
+async fn reservations_seen_at_the_part_and_on_withdrawal() {
+    use crate::domain::ab_reservation as res;
+    use crate::domain::stock::{book, book_checked, Booking};
+    let (_dir, db, store) = setup(true).await;
+    db.execute_raw(
+        "INSERT INTO bauteil (ID, tree_typ_ID, Bezeichnung) VALUES (2, 1, 'Widerstand'); \
+         INSERT INTO bauteilvariante (ID, Bauteil_ID, Bezeichnung) VALUES (11, 2, '10k 0603'), (12, 2, '22k 0603'); \
+         INSERT INTO kiste (ID, Bezeichnung) VALUES (1, 'Kiste 1'); \
+         INSERT INTO bauteilkiste (ID, Bauteil_ID, BauteilVariante_ID, Kiste_ID, Menge, Status) VALUES (1, 2, 11, 1, 20, 0), (2, 2, 12, 1, 3, 0); \
+         INSERT INTO projekt (ID, Bezeichnung, VPreis, Adr_ID) VALUES (50, 'Lichtsteuerung', 10, 1)",
+    )
+    .await
+    .unwrap();
+    let line = |n: &str| {
+        let mut l = ab_li("Widerstand 10k", n, "0.10");
+        l.bauteilvariante_id = Some(11);
+        l
+    };
+    assert!(res::of_variants(&db, None).await.unwrap().is_empty(), "nothing reserved yet");
+    let a1 = create(&db, &actor(), &NewAb { projekt_id: Some(50), projekt_positionen: ProjectLines::Keine, positionen: Some(vec![line("8")]), ..Default::default() }).await.unwrap();
+    let a2 = create(&db, &actor(), &NewAb { adr_id: Some(1), positionen: Some(vec![line("6")]), ..Default::default() }).await.unwrap();
+    // a draft reserves nothing
+    assert!(res::of_variant(&db, 11).await.unwrap().is_none());
+    let n1 = confirm(&db, &store, &actor(), a1).await.unwrap();
+    assert!(n1.warnung.is_none(), "covered: {:?}", n1.warnung);
+    let n2 = confirm(&db, &store, &actor(), a2).await.unwrap().nummer;
+    let n1 = n1.nummer;
+    let r = res::of_variant(&db, 11).await.unwrap().unwrap();
+    assert_eq!((r.bestand, r.reserviert, r.frei, r.bauteil_id), (d("20"), d("14"), d("6"), Some(2)));
+    assert_eq!(r.auftraege.iter().map(|a| (a.kundenab_id, a.menge)).collect::<Vec<_>>(), vec![(a1, d("8")), (a2, d("6"))], "first confirmed first");
+    assert_eq!(r.auftraege[0].nummer.as_deref(), Some(n1.as_str()));
+    assert_eq!((r.auftraege[0].kunde.as_deref(), r.auftraege[0].projekt_id), (Some("Erika Mustermann"), Some(50)));
+    assert!(res::of_variant(&db, 12).await.unwrap().is_none(), "another variant is not touched");
+    // part detail, part list and box contents carry the figures
+    let pd = crate::domain::parts::part_detail(&db, 2).await.unwrap();
+    let v11 = pd.varianten.iter().find(|v| v.int("id") == Some(11)).unwrap();
+    assert_eq!((v11.float("ab_reserviert"), v11.float("ab_frei")), (Some(14.0), Some(6.0)));
+    assert!(matches!(v11.get("ab_auftraege"), Some(Value::Json(serde_json::Value::Array(l))) if l.len() == 2));
+    let v12 = pd.varianten.iter().find(|v| v.int("id") == Some(12)).unwrap();
+    assert!(v12.get("ab_reserviert").is_none(), "nothing reserved, nothing added");
+    let page = crate::domain::parts::list_parts(&db, &Default::default()).await.unwrap();
+    assert_eq!(page.rows.iter().find(|p| p.int("id") == Some(2)).and_then(|p| p.float("ab_reserviert")), Some(14.0));
+    let mut boxed = crate::domain::misc::box_contents(&db, Some(1)).await.unwrap();
+    assert_eq!(boxed.iter().find(|e| e.int("id") == Some(1)).and_then(|e| e.float("ab_frei")), Some(6.0));
+    res::redact_rows(&mut boxed);
+    let Some(Value::Json(j)) = boxed.iter().find(|e| e.int("id") == Some(1)).unwrap().get("ab_auftraege") else { panic!("list") };
+    assert_eq!(j, &serde_json::json!([{"menge": "8"}, {"menge": "6"}]), "only quantities without the right");
+    let mut j = serde_json::json!({"varianten": [{"ab_auftraege": [{"kundenab_id": 1, "nummer": "AB", "kunde": "X", "menge": "2"}]}]});
+    res::redact_json(&mut j);
+    assert_eq!(j, serde_json::json!({"varianten": [{"ab_auftraege": [{"menge": "2"}]}]}));
+    // EleLa's reserved quantity stays untouched
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM bauteilkiste WHERE MengeRes IS NOT NULL AND MengeRes <> 0").await, 0);
+    // a withdrawal within the free quantity: no warning
+    let out = |n: f64, p: Option<i64>| Booking { bauteilkiste_id: Some(1), delta: -n, projekt_id: p, ..Default::default() };
+    assert!(book(&db, &actor(), &out(4.0, None)).await.unwrap().warnung.is_none());
+    // for AB 1's project: consumes its claim (8 → 3), the free quantity stays 2
+    assert!(book(&db, &actor(), &out(5.0, Some(50))).await.unwrap().warnung.is_none());
+    let r = res::of_variant(&db, 11).await.unwrap().unwrap();
+    assert_eq!((r.bestand, r.reserviert, r.frei), (d("11"), d("9"), d("2")));
+    // over the free quantity: booked, with a warning naming the ABs
+    let b = book(&db, &actor(), &out(4.0, None)).await.unwrap();
+    assert_eq!(b.menge_nachher, 7.0, "booked all the same");
+    let w = b.warnung.expect("warning");
+    assert!(w.contains(&format!("{n1} (Erika Mustermann): 3 Stück")) && w.contains(&format!("{n2} (Erika Mustermann): 6 Stück")) && w.contains("frei jetzt -2"), "{w}");
+    // without the right for sales documents: quantities only
+    let w = book_checked(&db, &actor(), &out(1.0, None), false).await.unwrap().warnung.expect("warning");
+    assert!(!w.contains("AB") && !w.contains("Erika") && w.contains("9 Stück in 2"), "{w}");
+    // the AB's own project takes the rest of its claim: not warned about
+    assert!(book(&db, &actor(), &out(3.0, Some(50))).await.unwrap().warnung.is_none());
+    let r = res::of_variant(&db, 11).await.unwrap().unwrap();
+    assert_eq!((r.bestand, r.reserviert, r.frei), (d("3"), d("6"), d("-3")));
+    assert_eq!(r.auftraege.iter().map(|a| a.kundenab_id).collect::<Vec<_>>(), vec![a2], "AB 1's claim is used up");
+    // a third AB that cannot be covered: confirmed with a warning naming who holds the stock
+    let a3 = create(&db, &actor(), &NewAb { adr_id: Some(1), positionen: Some(vec![line("2")]), ..Default::default() }).await.unwrap();
+    let c3 = confirm(&db, &store, &actor(), a3).await.unwrap();
+    let w = c3.warnung.expect("shortage");
+    assert!(w.starts_with("Material nicht gedeckt: Widerstand / 10k 0603 fehlt 2") && w.contains(&format!("{n2} (Erika Mustermann): 6 Stück")) && !w.contains(&c3.nummer), "{w}");
+    // released when cancelled or invoiced
+    cancel(&db, &actor(), a2, None).await.unwrap();
+    let r = res::of_variant(&db, 11).await.unwrap().unwrap();
+    assert_eq!((r.reserviert, r.auftraege.iter().map(|a| a.kundenab_id).collect::<Vec<_>>()), (d("2"), vec![a3]));
+    to_invoice(&db, &actor(), a3, false, None).await.unwrap();
+    to_invoice(&db, &actor(), a1, false, None).await.unwrap();
+    assert!(res::of_variant(&db, 11).await.unwrap().is_none(), "nothing reserved any more");
+    assert!(book(&db, &actor(), &out(3.0, None)).await.unwrap().warnung.is_none());
+}
+
+#[tokio::test]
 async fn down_payment_is_deducted_on_the_invoice() {
     let (_dir, db, store) = setup(false).await;
     let mut red = ab_li("Fachbuch", "1", "50");
@@ -559,6 +647,9 @@ pub(crate) async fn server_suite(db: &Db, store: &Store) {
     let c = confirm(db, store, &actor(), id).await.unwrap();
     assert_eq!(c.nummer, format!("AB{}-0001", year()));
     assert_eq!(c.anzahlung_betrag, Some(d("50")));
+    assert!(c.warnung.is_none(), "no material, nothing missing");
+    // no variant lines: nothing reserved (the query runs on the server backends too)
+    assert!(crate::domain::ab_reservation::of_variants(db, None).await.unwrap().is_empty());
     assert_eq!(get(db, id).await.unwrap().summe_brutto, Some(d("180.75")));
     assert!(db.execute_raw(&format!("UPDATE elager_kundenab SET Kunde_Name = 'X' WHERE ID = {id}")).await.is_err(), "locked");
     assert!(db.execute_raw("UPDATE elager_kundenabpos SET Menge = 9").await.is_err(), "lines locked");

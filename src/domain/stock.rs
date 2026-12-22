@@ -42,6 +42,10 @@ pub struct BookingResult {
     pub bewegung_id: i64,
     pub menge_vorher: f64,
     pub menge_nachher: f64,
+    /// a withdrawal that took material reserved for confirmed order
+    /// confirmations (booked anyway, see `domain::ab_reservation`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warnung: Option<String>,
 }
 
 /// Readable name of box `kid` for messages: „Allit Sorter 3“ (or `#id`).
@@ -245,6 +249,7 @@ pub async fn book_in_tx(tx: &mut Tx, actor: &Actor, b: &Booking) -> Result<Booki
         bewegung_id,
         menge_vorher: vorher,
         menge_nachher: nachher,
+        warnung: None,
     })
 }
 
@@ -302,14 +307,42 @@ where
     }
 }
 
+/// Books one change. A withdrawal that takes the free quantity of the variant
+/// (available less what confirmed order confirmations reserve) below zero is
+/// booked all the same and carries a `warnung` naming the ABs; ABs of the
+/// booking's project are not warned about (the withdrawal consumes their
+/// reservation).
 pub async fn book(db: &Db, actor: &Actor, b: &Booking) -> Result<BookingResult> {
-    retrying(|| async {
+    book_checked(db, actor, b, true).await
+}
+
+/// [`book`]; `details`: the warning names ABs and customers (else only quantities).
+pub async fn book_checked(db: &Db, actor: &Actor, b: &Booking, details: bool) -> Result<BookingResult> {
+    // the reservations before (only for a withdrawal; a failed check never stops the booking)
+    let mut before = None;
+    if b.delta < 0.0 {
+        let v = match (b.bauteilkiste_id, b.variante_id) {
+            (Some(k), _) => super::ab_reservation::variant_of_place(db, k).await.ok().flatten(),
+            (None, v) => v,
+        };
+        if let Some(v) = v {
+            before = super::ab_reservation::of_variant(db, v).await.ok().flatten().map(|r| (v, r));
+        }
+    }
+    let mut r = retrying(|| async {
         let mut tx = db.begin_stock(&actor.user).await?;
         let r = book_in_tx(&mut tx, actor, b).await?;
         tx.commit().await?;
         Ok(r)
     })
-    .await
+    .await?;
+    if let Some((v, res)) = before {
+        r.warnung = super::ab_reservation::withdrawal_warning(db, v, b.projekt_id, Some(&res), details).await.unwrap_or_else(|e| {
+            tracing::warn!("Reservierungsprüfung nach der Entnahme: {e:#}");
+            None
+        });
+    }
+    Ok(r)
 }
 
 /// Inventur: setzt den Bestand eines Lagereintrags auf einen Zählwert.
@@ -392,7 +425,7 @@ async fn set_count_once(
         };
         let bewegung_id = crud::insert(&mut tx, "bauteilbewegung", &d).await?;
         tx.commit().await?;
-        return Ok(Some(BookingResult { bauteilkiste_id, bewegung_id, menge_vorher: vorher, menge_nachher: vorher }));
+        return Ok(Some(BookingResult { bauteilkiste_id, bewegung_id, menge_vorher: vorher, menge_nachher: vorher, warnung: None }));
     }
     let r = book_in_tx(
         &mut tx,
@@ -708,7 +741,7 @@ pub async fn transfer_in_tx(
             }
         }
         crud::update(&mut tx, "bauteilkiste", von_bauteilkiste_id, &d).await?;
-        let r = BookingResult { bauteilkiste_id: von_bauteilkiste_id, bewegung_id: 0, menge_vorher: stock, menge_nachher: stock };
+        let r = BookingResult { bauteilkiste_id: von_bauteilkiste_id, bewegung_id: 0, menge_vorher: stock, menge_nachher: stock, warnung: None };
         return Ok((r.clone(), r));
     }
     if menge == 0.0 {
