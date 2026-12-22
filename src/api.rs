@@ -423,6 +423,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
             ["datasheets", "search"] => Some(Teile),
             // supplier interfaces: status and counters of the shop access
             ["shops", _, "status"] => Some(Einstellungen),
+            // the export log of the inventory list: who downloaded what
+            ["stock", "value", "exports"] => Some(Einstellungen),
             ["users", ..] | ["roles", ..] => Some(Benutzer),
             _ => None,
         });
@@ -604,6 +606,10 @@ pub fn router(state: Shared) -> Router {
         .route("/stock/below-min", get(below_min))
         .route("/stock/value", get(stock_value))
         .route("/stock/value.csv", get(stock_value_csv))
+        .route("/stock/value.xlsx", get(stock_value_xlsx))
+        .route("/stock/value.pdf", get(stock_value_pdf))
+        .route("/stock/value.json", get(stock_value_json))
+        .route("/stock/value/exports", get(stock_value_exports))
         .route("/stock/entries", post(create_stock_entry))
         .route("/stock/split-plan", post(split_plan))
         .route("/stock/book-split", post(book_split))
@@ -1443,17 +1449,53 @@ async fn stock_value(State(st): State<Shared>, Query(q): Query<InventoryQ>) -> R
     Ok(Json(load_inventory(&st.db, &q).await?))
 }
 
-async fn stock_value_csv(State(st): State<Shared>, Query(q): Query<InventoryQ>) -> Result<Response, ApiError> {
-    let inv = load_inventory(&st.db, &q).await?;
-    let name = format!("inventur-{}.csv", chrono::Local::now().format("%Y-%m-%d"));
+/// A download of the inventory list with its header of evidence; every file
+/// sent is logged with its SHA-256 (`elager_inventur_export`), the hash also
+/// in the header `X-ElageR-Sha256`.
+async fn inventory_download(st: &AppState, method: &axum::http::Method, actor: &domain::Actor, q: &InventoryQ, format: domain::inventurnachweis::Format) -> Result<Response, ApiError> {
+    use domain::stockvalue as sv;
+    // HEAD (axum answers it with the GET handler) delivers no file: nothing to produce or log
+    if *method == axum::http::Method::HEAD {
+        return Ok(([(header::CONTENT_TYPE, format.mime())], ()).into_response());
+    }
+    let since = sv::parse_since(q.seit.as_deref())?;
+    let filter = sv::Filter::parse(q.filter.as_deref())?;
+    let f = domain::inventurnachweis::export(&st.db, actor, sv::Scope::from_box(q.kiste), filter, since.as_deref(), format).await?;
     Ok((
         [
-            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
+            (header::CONTENT_TYPE, format.mime().to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", f.name)),
+            (header::HeaderName::from_static("x-elager-sha256"), f.sha256.clone()),
         ],
-        domain::stockvalue::inventory_csv(&inv),
+        f.bytes,
     )
         .into_response())
+}
+
+async fn stock_value_csv(State(st): State<Shared>, method: axum::http::Method, User(a): User, Query(q): Query<InventoryQ>) -> Result<Response, ApiError> {
+    inventory_download(&st, &method, &a, &q, domain::inventurnachweis::Format::Csv).await
+}
+
+async fn stock_value_xlsx(State(st): State<Shared>, method: axum::http::Method, User(a): User, Query(q): Query<InventoryQ>) -> Result<Response, ApiError> {
+    inventory_download(&st, &method, &a, &q, domain::inventurnachweis::Format::Xlsx).await
+}
+
+async fn stock_value_pdf(State(st): State<Shared>, method: axum::http::Method, User(a): User, Query(q): Query<InventoryQ>) -> Result<Response, ApiError> {
+    inventory_download(&st, &method, &a, &q, domain::inventurnachweis::Format::Pdf).await
+}
+
+async fn stock_value_json(State(st): State<Shared>, method: axum::http::Method, User(a): User, Query(q): Query<InventoryQ>) -> Result<Response, ApiError> {
+    inventory_download(&st, &method, &a, &q, domain::inventurnachweis::Format::Json).await
+}
+
+#[derive(Deserialize)]
+struct ExportsQ {
+    limit: Option<i64>,
+}
+
+/// The export log of the inventory list, newest first.
+async fn stock_value_exports(State(st): State<Shared>, Query(q): Query<ExportsQ>) -> R<Vec<crate::db::Row>> {
+    Ok(Json(domain::inventurnachweis::exports(&st.db, q.limit.unwrap_or(100)).await?))
 }
 
 #[derive(Deserialize)]
@@ -8229,6 +8271,9 @@ mod login_tests {
         assert_eq!(route_right(&Method::DELETE, "/t/geheim/1"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&Method::GET, "/parts"), None);
         assert_eq!(route_right(&Method::POST, "/stock/book"), Some(crate::auth::Right::Bestand));
+        // the inventory downloads need reading only, their export log the settings right
+        assert_eq!(route_right(&Method::GET, "/stock/value.pdf"), None);
+        assert_eq!(route_right(&Method::GET, "/stock/value/exports"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&Method::POST, "/variants/3/cad-files"), Some(crate::auth::Right::Projekte));
         assert_eq!(route_right(&Method::POST, "/orders/3/receive"), Some(crate::auth::Right::Bestand));
         assert_eq!(route_right(&Method::POST, "/orders/receipts/12/reverse"), Some(crate::auth::Right::Bestand));
