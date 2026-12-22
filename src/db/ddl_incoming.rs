@@ -62,6 +62,15 @@
 //! `privateinlage` to the built-in charts already seeded (marker
 //! [`CASES_V37`]).
 //!
+//! v53 adds the late proofs (Nachweise) to `elager_eingangsbeleg_anhang`:
+//! `Nachweis_Nr` (N1, N2 … per document; NULL: an ordinary attachment),
+//! `Groesse`, `Erfasst_Am`, `Bemerkung` and the invalid mark
+//! `Ungueltig_Am`/`Ungueltig_Von`/`Ungueltig_Grund`. A proof may be added
+//! to a document that is `neu` or `freigegeben` (never `storniert` or
+//! `verworfen`); ordinary attachments still only while `neu`. Append-only:
+//! no attachment is ever changed or deleted (trigger); the only change is
+//! marking a proof invalid, once, with a reason – the file stays.
+//!
 //! v39 adds `elager_eingangsbeleg.Bezug_ID`: the original document a
 //! supplier's credit note (`Belegtyp` 381) refers to (optional; fixed once
 //! released like every column).
@@ -200,7 +209,19 @@ const ANHANG: &[Col] = &[
     ("Datei_Typ", Ty::Str(100), ""),
     ("Datei_SHA256", Ty::Str(64), "NOT NULL"),
     ("Erfasst_Von", Ty::Str(100), ""),
+    // v53: a late proof (N1, N2 … per document; NULL: an ordinary attachment)
+    ("Nachweis_Nr", Ty::Int, ""),
+    ("Groesse", Ty::Int, ""),
+    ("Erfasst_Am", Ty::Ts, ""),
+    ("Bemerkung", Ty::Str(500), ""),
+    // v53: a proof marked invalid (once, with a reason; the file stays)
+    ("Ungueltig_Am", Ty::Ts, ""),
+    ("Ungueltig_Von", Ty::Str(100), ""),
+    ("Ungueltig_Grund", Ty::Str(500), ""),
 ];
+
+/// The columns of a proof's invalid mark (v53): the only ones ever set after the insert.
+const INVALID_COLS: &[&str] = &["Ungueltig_Am", "Ungueltig_Von", "Ungueltig_Grund"];
 
 const KREDITOR: &[Col] = &[("Adr_ID", Ty::Int, "NOT NULL"), ("Kreditor_Nr", Ty::Int, "NOT NULL"), ("Vergeben_Am", Ty::Ts, ""), ("Vergeben_Von", Ty::Str(100), "")];
 
@@ -253,8 +274,9 @@ const MSG_EB_DEL: &str = "Eingangsbelege werden nicht gelöscht (lückenlose Num
 const MSG_EB_FILE: &str = "Datei und Herkunft eines Eingangsbelegs sind nach der Erfassung unveränderbar";
 const MSG_EB_REL: &str = "Eingangsbeleg wird nur zusammen mit seiner Buchung freigegeben (Freigabe in ElagER)";
 const MSG_EB_NEWCANCEL: &str = "Ein neuer Eingangsbeleg wird verworfen, nicht storniert";
-const MSG_AN: &str = "Anhänge eines Eingangsbelegs sind unveränderbar und werden nicht gelöscht";
-const MSG_AN_NEW: &str = "Anhänge nur an einen neuen Eingangsbeleg und nur mit neuer Nummer";
+const MSG_AN: &str = "Anhänge und Nachweise eines Eingangsbelegs sind unveränderbar und werden nicht gelöscht (nur als ungültig markierbar)";
+const MSG_AN_NEW: &str = "Anhänge nur an einen neuen Eingangsbeleg, Nachweise auch an einen freigegebenen, je mit neuer Nummer und ohne Ungültig-Vermerk";
+const MSG_AN_INV: &str = "Nur ein Nachweis wird als ungültig markiert, nur einmal und nur mit Zeitpunkt und Grund; der Vermerk bleibt";
 const MSG_KR: &str = "Kreditorennummern sind fest: weder änderbar noch löschbar";
 const MSG_KR_NEW: &str = "Kreditorennummer schon vergeben, Adresse hat schon eine, oder Nummer nicht in 70000–99999";
 
@@ -307,15 +329,29 @@ fn kreditor_rules(b: Backend) -> Vec<Rule> {
     ]
 }
 
+/// Append-only (v37, v53): an ordinary attachment only to a document that is
+/// `neu`, a late proof (`Nachweis_Nr`) also to a released one; nothing is
+/// changed or deleted, except that a proof gets its invalid mark once (time,
+/// reason not empty; the user may be NULL like `Erfasst_Von`).
 fn anhang_rules(b: Backend) -> Vec<Rule> {
+    let mark = INVALID_COLS.iter().map(|c| super::ddl_sales::differs(b, c)).collect::<Vec<_>>().join(" OR ");
+    let blank = "NEW.Ungueltig_Grund IS NULL OR TRIM(NEW.Ungueltig_Grund) = '' OR NEW.Ungueltig_Am IS NULL";
     vec![
-        Rule::new("UPDATE", protected_changed(b, ANHANG, &[]), MSG_AN),
+        Rule::new("UPDATE", protected_changed(b, ANHANG, INVALID_COLS), MSG_AN),
+        Rule::new(
+            "UPDATE",
+            format!("({mark}) AND (OLD.Nachweis_Nr IS NULL OR OLD.Ungueltig_Am IS NOT NULL OR OLD.Ungueltig_Grund IS NOT NULL OR OLD.Ungueltig_Von IS NOT NULL OR {blank})"),
+            MSG_AN_INV,
+        ),
         Rule::new("DELETE", "1 = 1", MSG_AN),
         Rule::new(
             "INSERT",
             format!(
-                "NOT EXISTS (SELECT 1 FROM elager_eingangsbeleg e WHERE e.ID = NEW.Eingangsbeleg_ID AND e.Status = 'neu') \
-                 OR EXISTS (SELECT 1 FROM {ATTACHMENTS} o WHERE o.ID = NEW.ID OR (o.Eingangsbeleg_ID = NEW.Eingangsbeleg_ID AND o.Nr = NEW.Nr))"
+                "NOT EXISTS (SELECT 1 FROM elager_eingangsbeleg e WHERE e.ID = NEW.Eingangsbeleg_ID \
+                 AND (e.Status = 'neu' OR (e.Status = 'freigegeben' AND NEW.Nachweis_Nr IS NOT NULL))) \
+                 OR NEW.Ungueltig_Am IS NOT NULL OR NEW.Ungueltig_Von IS NOT NULL OR NEW.Ungueltig_Grund IS NOT NULL OR NEW.Nachweis_Nr < 1 \
+                 OR EXISTS (SELECT 1 FROM {ATTACHMENTS} o WHERE o.ID = NEW.ID OR (o.Eingangsbeleg_ID = NEW.Eingangsbeleg_ID \
+                 AND (o.Nr = NEW.Nr OR o.Nachweis_Nr = NEW.Nachweis_Nr)))"
             ),
             MSG_AN_NEW,
         ),
@@ -394,7 +430,12 @@ pub fn statements(b: Backend) -> Vec<String> {
         index(b, true, "elager_kreditor_nr_ux", "elager_kreditor", "Kreditor_Nr"),
         create_table(b, MAIL_TABLE, EINGANG_MAIL, &[]),
         create_table(b, ATTACHMENTS, ANHANG, &[]),
+    ]);
+    // v53: the proof columns on a table created by v37…v52, before the lock triggers name them
+    v.extend(columns_v53(b));
+    v.extend([
         index(b, true, "elager_eingangsbeleg_anhang_ux", ATTACHMENTS, "Eingangsbeleg_ID, Nr"),
+        index(b, true, "elager_eingangsbeleg_nachweis_ux", ATTACHMENTS, "Eingangsbeleg_ID, Nachweis_Nr"),
         index(b, true, "elager_eingang_mail_key_ux", MAIL_TABLE, "Mail_Key, Inhalt_SHA256"),
         index(b, false, "elager_eingang_mail_mid_ix", MAIL_TABLE, "Mail_Key"),
     ]);
@@ -408,6 +449,7 @@ pub fn statements(b: Backend) -> Vec<String> {
             ("elager_kreditor", "elager_kreditor_nr_ux"),
             (MAIL_TABLE, "elager_eingang_mail_key_ux"),
             (ATTACHMENTS, "elager_eingangsbeleg_anhang_ux"),
+            (ATTACHMENTS, "elager_eingangsbeleg_nachweis_ux"),
         ] {
             v.push(format!("{CHECK}Eindeutiger Index {i} fehlt nach dem Upgrade (CREATE INDEX fehlgeschlagen?), Version nicht erhöht\nSELECT 1 FROM {t} FORCE INDEX ({i}) WHERE 1 = 0"));
         }
@@ -434,6 +476,22 @@ fn columns_v39(b: Backend) -> Vec<String> {
             format!("{CHECK}Spalte Bezug_ID von elager_eingangsbeleg fehlt nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\nSELECT Bezug_ID FROM elager_eingangsbeleg WHERE 1 = 0"),
         ],
     }
+}
+
+/// v53: the proof columns of `elager_eingangsbeleg_anhang` on a table created
+/// before (idempotent; the version is not raised when one is missing afterwards).
+fn columns_v53(b: Backend) -> Vec<String> {
+    let mut v = Vec::new();
+    for (c, ty) in ANHANG.iter().skip_while(|c| c.0 != "Nachweis_Nr").map(|c| (c.0, c.1.sql(b))) {
+        match b {
+            Backend::Postgres => v.push(format!("ALTER TABLE {ATTACHMENTS} ADD COLUMN IF NOT EXISTS {c} {ty}")),
+            _ => {
+                v.push(format!("{TRY}ALTER TABLE {ATTACHMENTS} ADD COLUMN {c} {ty}"));
+                v.push(format!("{CHECK}Spalte {c} von {ATTACHMENTS} fehlt nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\nSELECT {c} FROM {ATTACHMENTS} WHERE 1 = 0"));
+            }
+        }
+    }
+    v
 }
 
 /// v43: `Lieferant_Auftrag` and `Schlussrechnung` on a table created before (idempotent).

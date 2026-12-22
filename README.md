@@ -120,7 +120,7 @@ Sprachen: Englisch (Standard), Deutsch, Französisch, Spanisch, Portugiesisch.
 
 ## KI-Schnittstelle (MCP)
 
-ElagER spricht das Model Context Protocol – 239 Werkzeuge zum Suchen, Prüfen und (wenn erlaubt) Buchen, Bestellen und Pflegen der Stammdaten. Änderungen der KI werden unter eigenem Benutzernamen protokolliert.
+ElagER spricht das Model Context Protocol – 241 Werkzeuge zum Suchen, Prüfen und (wenn erlaubt) Buchen, Bestellen und Pflegen der Stammdaten. Änderungen der KI werden unter eigenem Benutzernamen protokolliert.
 
 **Bei Glama ansehen:** ElagER ist im [MCP-Verzeichnis von Glama](https://glama.ai/mcp/servers/Beerlesklopfer/ElageR) eingetragen. Dort lassen sich die Werkzeuge durchsehen und die Qualitätsbewertung prüfen, und mit dem [MCP Inspector](https://glama.ai/mcp/inspector) kann man den Server vor der Installation online ausprobieren – mit einer leeren Testdatenbank und nur lesend (`--ai-readonly`).
 

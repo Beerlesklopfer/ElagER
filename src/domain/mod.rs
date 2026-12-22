@@ -49,6 +49,7 @@ pub mod einvoice;
 pub mod einvoice_read;
 pub mod incoming;
 pub mod ownreceipt;
+pub mod receiptproof;
 pub mod invoice;
 pub mod invoice_mail;
 pub mod journal;

@@ -683,6 +683,8 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/incoming/{id}/file", get(incoming_file))
         .route("/sales/incoming/{id}/attachments", post(incoming_add_attachments).layer(axum::extract::DefaultBodyLimit::max(domain::ownreceipt::MAX_TOTAL + 1024 * 1024)))
         .route("/sales/incoming/{id}/attachments/{nr}", get(incoming_attachment))
+        .route("/sales/incoming/{id}/proofs", post(incoming_add_proof).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 1024 * 1024)))
+        .route("/sales/incoming/{id}/proofs/{n}/invalid", post(incoming_proof_invalid))
         .route("/sales/incoming/own", post(incoming_own).layer(axum::extract::DefaultBodyLimit::max(domain::ownreceipt::MAX_TOTAL + 1024 * 1024)))
         .route("/sales/incoming/deposit-suggestions", get(incoming_deposit_suggestions))
         .route("/sales/bank/preview", post(bank_preview).layer(axum::extract::DefaultBodyLimit::max(domain::bankimport::MAX_FILE + 1024 * 1024)))
@@ -2153,6 +2155,48 @@ async fn incoming_add_attachments(State(st): State<Shared>, User(a): User, Path(
     }
     confirmed(&Confirm { confirm }, "Anhänge hinzufügen")?;
     Ok(Json(domain::ownreceipt::add_attachments(&st.db, &a, id, files).await?))
+}
+
+/// Adds a late proof (v53) to a document that is neu or released: multipart
+/// with `nachweis` (one file), optional `bemerkung` and `confirm` = true.
+/// Nothing replaces or deletes a proof (no such route); a wrong one is
+/// marked invalid ([`incoming_proof_invalid`]).
+async fn incoming_add_proof(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, mut form: axum::extract::Multipart) -> R<domain::incoming::IncomingDoc> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let bad = |e: axum::extract::multipart::MultipartError| DomainError::Invalid(format!("Upload abgebrochen: {}", e.body_text()));
+    let (mut confirm, mut file, mut note) = (false, None, None);
+    while let Some(field) = form.next_field().await.map_err(bad)? {
+        match field.name().unwrap_or("") {
+            "confirm" => confirm = field.text().await.map_err(bad)?.trim() == "true",
+            "bemerkung" => note = Some(field.text().await.map_err(bad)?),
+            "nachweis" => {
+                if file.is_some() {
+                    return Err(domain::invalid("Je Aufruf ein Nachweis (Feld nachweis nur einmal)").into());
+                }
+                let name = field.file_name().unwrap_or("nachweis").to_string();
+                let bytes = field.bytes().await.map_err(bad)?;
+                file = Some(domain::incoming::NewFile { name, bytes: bytes.to_vec() });
+            }
+            other => return Err(domain::invalid(format!("Unbekanntes Formularfeld „{other}“ (confirm, nachweis, bemerkung)")).into()),
+        }
+    }
+    confirmed(&Confirm { confirm }, "Nachweis nachreichen")?;
+    let file = file.ok_or_else(|| domain::invalid("Keine Datei angegeben (Feld nachweis)"))?;
+    Ok(Json(domain::receiptproof::add(&st.db, &a, id, file, note.as_deref()).await?))
+}
+
+#[derive(Deserialize)]
+struct ProofInvalidBody {
+    #[serde(default)]
+    grund: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
+/// Marks late proof N`n` of a document invalid (reason required, once; the file stays).
+async fn incoming_proof_invalid(State(st): State<Shared>, User(a): User, Path((id, n)): Path<(i64, i64)>, Json(b): Json<ProofInvalidBody>) -> R<domain::incoming::IncomingDoc> {
+    confirmed(&Confirm { confirm: b.confirm }, "Nachweis als ungültig markieren")?;
+    Ok(Json(domain::receiptproof::mark_invalid(&st.db, &a, id, n, &b.grund).await?))
 }
 
 #[derive(Deserialize)]
@@ -7406,6 +7450,84 @@ mod login_tests {
         }
     }
 
+    /// Late proofs over REST (v53): only with confirm, stored with the hash;
+    /// no route replaces or deletes an attachment or proof (405/404, nothing
+    /// changed); the invalid mark needs a reason.
+    #[tokio::test]
+    async fn proofs_over_rest_append_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        for sql in [
+            "INSERT INTO elager_firma (Gueltig_Ab, Name, Strasse, PLZ, Ort, Land, Email, Steuernummer, Kleinunternehmer, Zahlungsziel_Tage) VALUES \
+             ('2020-01-01', 'Musterwerkstatt Elektronik', 'Beispielweg 1', '12345', 'Musterstadt', 'DE', 'rechnung@example.org', '123/456/78901', 1, 14)",
+            "INSERT INTO adr (ID, Bezeichnung, Ort) VALUES (60, 'Bauteile Versand', 'Berlin')",
+        ] {
+            db.execute_raw(sql).await.unwrap();
+        }
+        let a = Actor::new("test");
+        let input = json!({ "adr_id": 60, "fremd_belegnr": "R-16", "belegdatum": "2025-03-13", "brutto": "12.50", "buchungsfall": "porto" });
+        let doc = domain::incoming::create(&db, &a, input.as_object().unwrap(), None, false).await.unwrap();
+        domain::incoming::release(&db, &a, doc.id).await.unwrap();
+        let addr = serve(state(db.clone(), true, None)).await;
+        let path = format!("/api/sales/incoming/{}/proofs", doc.id);
+        let file = b"%PDF-1.4 rechnung";
+        let form = |confirm: &str| {
+            let b = "elagerNachweis7";
+            let mut body = format!("--{b}\r\nContent-Disposition: form-data; name=\"confirm\"\r\n\r\n{confirm}\r\n");
+            body.push_str(&format!("--{b}\r\nContent-Disposition: form-data; name=\"bemerkung\"\r\n\r\nDatum auf Rechnung 16.03.\r\n"));
+            body.push_str(&format!("--{b}\r\nContent-Disposition: form-data; name=\"nachweis\"; filename=\"rechnung.pdf\"\r\nContent-Type: application/pdf\r\n\r\n"));
+            body.push_str(std::str::from_utf8(file).unwrap());
+            body.push_str(&format!("\r\n--{b}--\r\n"));
+            (format!("multipart/form-data; boundary={b}"), body)
+        };
+        let raw = |method: &'static str, path: String, ct: String, body: String| async move {
+            let mut tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let req = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\nContent-Type: {ct}\r\n\r\n{body}", body.len());
+            tcp.write_all(req.as_bytes()).await.unwrap();
+            let mut buf = Vec::new();
+            tcp.read_to_end(&mut buf).await.unwrap();
+            let text = String::from_utf8_lossy(&buf).to_string();
+            let status: u16 = text.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+            (status, text)
+        };
+        let (ct, body) = form("false");
+        let (status, text) = raw("POST", path.clone(), ct, body).await;
+        assert!(status == 400 && text.contains("confirm: true"), "{text}");
+        assert_eq!(db.scalar("SELECT COUNT(*) FROM elager_eingangsbeleg_anhang", &[]).await.unwrap().as_i64(), Some(0));
+        let (ct, body) = form("true");
+        let (status, text) = raw("POST", path.clone(), ct, body).await;
+        assert_eq!(status, 200, "{text}");
+        let sha = domain::incoming::sha256(file);
+        assert!(text.contains(&sha) && text.contains("\"nachweis_nr\":1") && text.contains("Datum auf Rechnung 16.03."), "{text}");
+        // replace or delete: no route takes it
+        for (m, p) in [
+            ("PUT", format!("/api/sales/incoming/{}/attachments/1", doc.id)),
+            ("DELETE", format!("/api/sales/incoming/{}/attachments/1", doc.id)),
+            ("PATCH", format!("/api/sales/incoming/{}/attachments/1", doc.id)),
+            ("PUT", format!("/api/sales/incoming/{}/proofs/1", doc.id)),
+            ("DELETE", format!("/api/sales/incoming/{}/proofs/1", doc.id)),
+            ("PUT", path.clone()),
+            ("DELETE", path.clone()),
+        ] {
+            let (ct, body) = form("true");
+            let (status, text) = raw(m, p.clone(), ct, body).await;
+            assert!(status == 404 || status == 405, "{m} {p}: {text}");
+        }
+        assert_eq!(db.scalar("SELECT COUNT(*) FROM elager_eingangsbeleg_anhang", &[]).await.unwrap().as_i64(), Some(1));
+        let (_, _, bytes) = domain::incoming::attachment(&db, doc.id, 1).await.unwrap();
+        assert_eq!(bytes, file.to_vec());
+        // invalid: reason and confirm required
+        let inv = format!("{path}/1/invalid");
+        let r = http(addr, "POST", &inv, &[], r#"{"grund": "falsch", "confirm": false}"#).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        let r = http(addr, "POST", &inv, &[], r#"{"grund": " ", "confirm": true}"#).await;
+        assert!(r.status == 400 && r.body.contains("Grund"), "{}", r.body);
+        let r = http(addr, "POST", &inv, &[], r#"{"grund": "falsche Rechnung", "confirm": true}"#).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.json()["nachweise"][0]["gueltig"], json!(false));
+        assert_eq!(r.json()["nachweise"][0]["datei_sha256"].as_str(), Some(sha.as_str()));
+    }
+
     async fn serve(st: Shared) -> std::net::SocketAddr {
         let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = tcp.local_addr().unwrap();
@@ -8345,6 +8467,8 @@ mod login_tests {
             (Method::GET, "/sales/datev/stammdaten.csv"),
             (Method::GET, "/sales/journal/sheet"),
             (Method::POST, "/sales/incoming/7/attachments"),
+            (Method::POST, "/sales/incoming/7/proofs"),
+            (Method::POST, "/sales/incoming/7/proofs/1/invalid"),
             (Method::GET, "/sales/prepayments"),
             (Method::POST, "/sales/prepayments"),
             (Method::POST, "/sales/prepayments/7/cancel"),

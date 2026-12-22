@@ -833,6 +833,8 @@ async fn server_suite(db: &Db) {
 
     // own receipts and contributions in kind (v37): PDF, attachments, release
     Box::pin(crate::domain::ownreceipt::tests::server_suite(db, &store)).await;
+    // v53: late proofs on released documents, append-only, invalid mark
+    Box::pin(crate::domain::receiptproof::tests::server_suite(db, &store)).await;
 
     // J3 (v38): chart, manual bookings, sheet, trial balance, EÜR, period lock
     Box::pin(crate::domain::ledger::tests::server_suite(db, &store)).await;

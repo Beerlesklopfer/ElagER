@@ -195,7 +195,9 @@ fn tools() -> Vec<Tool> {
             s["required"] = json!(["belegdatum", "adr_id", "positionen", "confirm"]);
             s
         }, read_only: false, destructive: true },
-        Tool { name: "add_incoming_attachments", description: "ADD attachments to an own receipt or contribution in kind (create_own_receipt / create_deposit_receipt) that is still neu, e.g. the private purchase receipts delivered later. anhaenge: datei_name + datei_base64 each (a .pdf must be a real PDF; no file twice; at most 20 attachments and 2×the single-file limit per document; over HTTP one MCP request carries at most 16 MiB, base64 included – larger sets go through REST POST /api/sales/incoming/{id}/attachments). Numbered on with SHA-256; refused after the release, a reversal or discarding. The rendered PDF of the document stays unchanged. NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "anhaenge": {"type": "array", "items": {"type": "object", "properties": {"datei_name": {"type": "string"}, "datei_base64": {"type": "string"}}, "required": ["datei_name", "datei_base64"]}}, "confirm": {"type": "boolean"}}), &["eingangsbeleg_id", "anhaenge", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "add_incoming_attachments", description: "ADD attachments to an own receipt or contribution in kind (create_own_receipt / create_deposit_receipt) that is still neu, e.g. the private purchase receipts delivered later. anhaenge: datei_name + datei_base64 each (a .pdf must be a real PDF; no file twice; at most 20 attachments and 2×the single-file limit per document; over HTTP one MCP request carries at most 16 MiB, base64 included – larger sets go through REST POST /api/sales/incoming/{id}/attachments). Numbered on with SHA-256; refused after the release, a reversal or discarding (after the release: add_receipt_proof). The rendered PDF of the document stays unchanged. NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "anhaenge": {"type": "array", "items": {"type": "object", "properties": {"datei_name": {"type": "string"}, "datei_base64": {"type": "string"}}, "required": ["datei_name", "datei_base64"]}}, "confirm": {"type": "boolean"}}), &["eingangsbeleg_id", "anhaenge", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "add_receipt_proof", description: "ADD a late proof (Nachweis) to an incoming document that is neu or ALREADY RELEASED (freigegeben): e.g. the original invoice delivered after an own receipt, a signed scan, a delivery note. One file per call (datei_name + datei_base64; a .pdf must be a real PDF; not the same content as the document's file or one of its attachments; at most 20 proofs per document; over HTTP one MCP request carries at most 16 MiB, base64 included – larger files go through REST POST /api/sales/incoming/{id}/proofs), optional bemerkung (at most 500 characters, e.g. \"Datum auf Rechnung 16.03., Beleg 13.03.\"). Gets the next number N1, N2 … of the document, SHA-256, size, time and user; in the audit trail. Booking, amount, status and the document's own file stay unchanged; nothing is booked. Append-only: a proof can never be replaced or deleted (no tool does that; the database refuses it) – a wrong one is marked with mark_receipt_proof_invalid. Refused on a cancelled (storniert) or discarded document.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "datei_name": {"type": "string"}, "datei_base64": {"type": "string"}, "bemerkung": {"type": "string", "maxLength": 500}}), &["eingangsbeleg_id", "datei_name", "datei_base64"]), read_only: false, destructive: true },
+        Tool { name: "mark_receipt_proof_invalid", description: "MARK a late proof (Nachweis N<nachweis_nr> of add_receipt_proof) of an incoming document as invalid (ungültig), with a required reason (grund, at most 500 characters): once, logged with time and user. The file stays in the database and stays listed (struck through, with the reason); nothing is deleted or booked. Ordinary attachments can not be marked.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "nachweis_nr": {"type": "integer", "description": "the proof's number on its document (N1 = 1)"}, "grund": {"type": "string", "maxLength": 500}}), &["eingangsbeleg_id", "nachweis_nr", "grund"]), read_only: false, destructive: true },
         Tool { name: "deposit_suggestions", description: "Lines for a contribution in kind (create_deposit_receipt) from stock movements: stock receipts whose reason names a contribution (\"Einlage\") and – with projekt_id – only those of that project plus the withdrawals for that project. Each: bewegung_id, art (zugang/abgang), datum, bauteil/variante ids, bezeichnung, menge (positive), epreis (if the movement has one; usually the value must come from the user), grund, kiste. Reads only.", schema: || obj(json!({"projekt_id": {"type": "integer"}}), &[]), read_only: true, destructive: false },
         Tool { name: "fetch_incoming_mail", description: "Fetch incoming invoices from the mail account with the purpose Eingangsrechnungen now (also done every few minutes with the reply poll): every PDF/XML attachment of a mail becomes one incoming document with status neu (prefilled, nothing booked), each only once; the mail is then moved to ElageR/erfasst or the project folder of its purchase order. Own documents (seller = own company by VAT id or IBAN, or the same file as an own invoice/offer/purchase order PDF) are skipped; the sender alone decides nothing. NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"confirm": {"type": "boolean"}}), &["confirm"]), read_only: false, destructive: true },
         Tool { name: "post_manual_booking", description: "POST a manual booking (own receipt, Belegart Eigenbeleg) into the journal. vorlage: frei (default: soll and haben account numbers of the chart valid on belegdatum; receivables and payables are refused – those go through the invoice or incoming document), privatentnahme (private withdrawal: Privatentnahmen to konto bank/kasse/paypal), privateinlage (private deposit of money: konto bank/kasse/paypal to Privateinlagen), geldtransit (von → nach, each bank/kasse/paypal), nebenkosten (bank or PayPal fees: Nebenkosten des Geldverkehrs to konto bank/kasse/paypal), korrektur (between two expense or two revenue accounts soll/haben, bezug = booking or document number it corrects; text becomes \"Korr. <bezug>: <text>\"). Required: belegdatum (YYYY-MM-DD, not in the future, not in a locked period), betrag > 0 (decimal string), text (at most 60 characters; longer is refused). Optional projekt_id. Bookings are never changed: cancel_manual_booking reverses one. Accounts of the templates come from the account mapping (the tax adviser checks them). NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"vorlage": {"type": "string", "enum": ["frei", "privatentnahme", "privateinlage", "geldtransit", "nebenkosten", "korrektur"], "default": "frei"}, "belegdatum": {"type": "string"}, "betrag": {"type": ["string", "number"]}, "text": {"type": "string", "maxLength": 60}, "soll": {"type": "string"}, "haben": {"type": "string"}, "konto": {"type": "string", "enum": ["bank", "kasse", "paypal"]}, "von": {"type": "string", "enum": ["bank", "kasse", "paypal"]}, "nach": {"type": "string", "enum": ["bank", "kasse", "paypal"]}, "bezug": {"type": "string"}, "projekt_id": {"type": "integer"}, "confirm": {"type": "boolean"}}), &["belegdatum", "betrag", "text", "confirm"]), read_only: false, destructive: true },
@@ -1147,6 +1149,16 @@ async fn bank_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Resu
     })
 }
 
+/// The one file of add_receipt_proof (`datei_name` + `datei_base64`).
+fn proof_file(a: &J) -> Result<domain::incoming::NewFile> {
+    use base64::Engine;
+    let (Some(name), Some(b)) = (arg_s(a, "datei_name"), arg_s(a, "datei_base64")) else {
+        return Err(domain::invalid("datei_name und datei_base64 angeben (ein Nachweis je Aufruf)"));
+    };
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b.trim()).map_err(|_| domain::invalid(format!("Nachweis {name}: kein gültiges Base64")))?;
+    Ok(domain::incoming::NewFile { name, bytes })
+}
+
 /// The files `anhaenge` (datei_name + datei_base64 each) of a tool call.
 fn base64_files(a: &J) -> Result<Vec<domain::incoming::NewFile>> {
     use base64::Engine;
@@ -1288,6 +1300,8 @@ pub(crate) const CONFIRM_TOOLS: &[(&str, &str)] = &[
     ("update_supplier_offer", "Lieferantenangebot ändern"),
     ("delete_supplier_offer", "Lieferantenangebot löschen"),
     ("receive_order", "Bestellposition einlagern (Lagerbewegung, ggf. Buchung Wareneingang an WE/RE)"),
+    ("add_receipt_proof", "Nachweis an einen Eingangsbeleg nachreichen (nur anfügen, nie ersetzen oder löschen)"),
+    ("mark_receipt_proof_invalid", "Nachweis eines Eingangsbelegs als ungültig markieren (Datei bleibt)"),
 ];
 
 /// Appended to the description of every tool in [`CONFIRM_TOOLS`].
@@ -1317,7 +1331,11 @@ async fn unconfirmed(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Re
     if arg_b(a, "confirm") == Some(true) {
         return Ok(None);
     }
-    let angaben = without_confirm(a);
+    let mut angaben = without_confirm(a);
+    // a file is shown by name, size and hash, not echoed
+    if let Some(o) = angaben.as_object_mut().filter(|_| name == "add_receipt_proof") {
+        o.remove("datei_base64");
+    }
     let parse = |e: serde_json::Error| domain::invalid(format!("Ungültige Angaben: {e}"));
     let aktuell = match name {
         "create_invoice" => {
@@ -1397,6 +1415,17 @@ async fn unconfirmed(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Re
             None
         }
         "receive_order" => Some(serde_json::to_value(orders::receive_preview(db, need_i(a, "order_id")?, &orders::Receive { menge: arg_f(a, "quantity"), ..Default::default() }).await?)?),
+        // the checks of the real call (status, duplicate, size), the hash and the number it would get
+        "add_receipt_proof" => {
+            let f = proof_file(a)?;
+            Some(serde_json::to_value(domain::receiptproof::preview(db, need_i(a, "eingangsbeleg_id")?, &f, arg_s(a, "bemerkung").as_deref()).await?)?)
+        }
+        "mark_receipt_proof_invalid" => {
+            if arg_s(a, "grund").is_none_or(|g| g.trim().is_empty()) {
+                return Err(domain::invalid("Grund fehlt: warum ist der Nachweis ungültig?"));
+            }
+            Some(serde_json::to_value(domain::receiptproof::proof(db, need_i(a, "eingangsbeleg_id")?, need_i(a, "nachweis_nr")?).await?)?)
+        }
         _ => None,
     };
     let mut plan = json!({"angaben": angaben});
@@ -2388,7 +2417,8 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         "list_incoming_documents" | "get_incoming_document" | "open_payables" | "prefill_incoming_document" | "create_incoming_document" | "update_incoming_document"
         | "discard_incoming_document" | "release_incoming_document" | "book_incoming_payment" | "book_incoming_refund" | "cancel_incoming_payment" | "cancel_incoming_document"
         | "list_prepayments" | "book_prepayment" | "cancel_prepayment"
-        | "fetch_incoming_mail" | "create_own_receipt" | "create_deposit_receipt" | "deposit_suggestions" | "add_incoming_attachments" | "read_incoming_document_ai" => Box::pin(incoming_tool(st, db, &actor, name, a)).await?,
+        | "fetch_incoming_mail" | "create_own_receipt" | "create_deposit_receipt" | "deposit_suggestions" | "add_incoming_attachments" | "read_incoming_document_ai"
+        | "add_receipt_proof" | "mark_receipt_proof_invalid" => Box::pin(incoming_tool(st, db, &actor, name, a)).await?,
         "post_manual_booking" | "cancel_manual_booking" | "account_sheet" | "trial_balance" | "euer_report" | "list_accounts" | "period_status" | "datev_export_summary"
         | "list_fixed_assets" | "book_depreciation" | "dispose_asset" | "cancel_asset_disposal" => Box::pin(ledger_tool(db, &actor, name, a)).await?,
         "update_account" | "create_account" | "deactivate_account" | "delete_account" | "sync_chart" | "export_chart" | "import_chart" => Box::pin(chart_tool(db, &actor, name, a)).await?,
@@ -3177,6 +3207,16 @@ async fn incoming_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &st
             confirm("Anhänge hinzufügen")?;
             let files = base64_files(a)?;
             serde_json::to_value(domain::ownreceipt::add_attachments(db, actor, id, files).await?)?
+        }
+        // confirmed by `unconfirmed` (CONFIRM_TOOLS) before this runs
+        "add_receipt_proof" => {
+            let id = need_i(a, "eingangsbeleg_id")?;
+            let f = proof_file(a)?;
+            serde_json::to_value(domain::receiptproof::add(db, actor, id, f, arg_s(a, "bemerkung").as_deref()).await?)?
+        }
+        "mark_receipt_proof_invalid" => {
+            let (id, n) = (need_i(a, "eingangsbeleg_id")?, need_i(a, "nachweis_nr")?);
+            serde_json::to_value(domain::receiptproof::mark_invalid(db, actor, id, n, &arg_s(a, "grund").unwrap_or_default()).await?)?
         }
         "deposit_suggestions" => serde_json::to_value(domain::ownreceipt::suggestions(db, arg_i(a, "projekt_id")).await?)?,
         "fetch_incoming_mail" => {
@@ -4685,6 +4725,62 @@ mod tests {
         assert!(!err && v["umsatz"]["status"] == "zugeordnet", "{v}");
         let (err, v) = call(&st, "bank_statements", json!({"auszug_id": 1})).await;
         assert!(!err && v["saldo"]["stimmt"] == true, "{v}");
+    }
+
+    /// Late proofs (v53) through MCP: without confirm=true only a preview
+    /// (number, hash, nothing written, no base64 echoed), with it stored on the
+    /// released document; the invalid mark likewise; no tool replaces or
+    /// deletes an attachment or proof.
+    #[tokio::test]
+    async fn receipt_proofs_need_confirm() {
+        use base64::Engine;
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        for sql in [
+            "INSERT INTO elager_firma (Gueltig_Ab, Name, Strasse, PLZ, Ort, Land, Email, Steuernummer, Kleinunternehmer, Zahlungsziel_Tage) VALUES \
+             ('2020-01-01', 'Musterwerkstatt Elektronik', 'Beispielweg 1', '12345', 'Musterstadt', 'DE', 'rechnung@example.org', '123/456/78901', 1, 14)",
+            "INSERT INTO adr (ID, Bezeichnung, Ort) VALUES (60, 'Bauteile Versand', 'Berlin')",
+        ] {
+            db.execute_raw(sql).await.unwrap();
+        }
+        let a = Actor::new("t");
+        let input = json!({ "adr_id": 60, "fremd_belegnr": "R-16", "belegdatum": "2025-03-13", "brutto": "12.50", "buchungsfall": "porto" });
+        let doc = domain::incoming::create(&db, &a, input.as_object().unwrap(), None, false).await.unwrap();
+        domain::incoming::release(&db, &a, doc.id).await.unwrap();
+        let st = state(db.clone(), false);
+        let n = || async { db.scalar("SELECT COUNT(*) FROM elager_eingangsbeleg_anhang", &[]).await.unwrap().as_i64().unwrap() };
+        let file = b"%PDF-1.4 rechnung";
+        let b64 = base64::engine::general_purpose::STANDARD.encode(file);
+        let args = json!({"eingangsbeleg_id": doc.id, "datei_name": "rechnung.pdf", "datei_base64": b64, "bemerkung": "Datum auf Rechnung 16.03."});
+        let sha = domain::incoming::sha256(file);
+        let (err, v) = call(&st, "add_receipt_proof", args.clone()).await;
+        assert!(!err && v["probelauf"] == true && v["plan"]["aktuell"]["nachweis_nr"] == 1 && v["plan"]["aktuell"]["datei_sha256"] == sha.as_str(), "{v}");
+        assert!(v["plan"]["angaben"].get("datei_base64").is_none(), "{v}");
+        assert_eq!(n().await, 0, "nothing written without confirm");
+        let (err, v) = call(&st, "add_receipt_proof", json!({"eingangsbeleg_id": doc.id, "datei_name": "x.pdf", "datei_base64": "%%%"})).await;
+        assert!(err && v.to_string().contains("Base64"), "{v}");
+        let mut ok = args.clone();
+        ok["confirm"] = json!(true);
+        let (err, v) = call(&st, "add_receipt_proof", ok.clone()).await;
+        assert!(!err && v["nachweise"][0]["datei_sha256"] == sha.as_str() && v["status"] == "freigegeben", "{v}");
+        assert_eq!(n().await, 1);
+        let (err, v) = call(&st, "add_receipt_proof", ok).await;
+        assert!(err && v.to_string().contains("schon am Beleg"), "{v}");
+        // the invalid mark
+        let (err, v) = call(&st, "mark_receipt_proof_invalid", json!({"eingangsbeleg_id": doc.id, "nachweis_nr": 1, "grund": " "})).await;
+        assert!(err && v.to_string().contains("Grund"), "{v}");
+        let (err, v) = call(&st, "mark_receipt_proof_invalid", json!({"eingangsbeleg_id": doc.id, "nachweis_nr": 1, "grund": "falsch"})).await;
+        assert!(!err && v["probelauf"] == true && v["plan"]["aktuell"]["gueltig"] == true, "{v}");
+        assert!(domain::incoming::get(&db, doc.id).await.unwrap().nachweise[0].gueltig, "nothing written");
+        let (err, v) = call(&st, "mark_receipt_proof_invalid", json!({"eingangsbeleg_id": doc.id, "nachweis_nr": 1, "grund": "falsch", "confirm": true})).await;
+        assert!(!err && v["nachweise"][0]["gueltig"] == false && v["nachweise"][0]["ungueltig_grund"] == "falsch", "{v}");
+        assert_eq!(n().await, 1, "the file stays");
+        // no tool replaces or deletes an attachment or a proof
+        for t in tools() {
+            let touches = ["attachment", "proof", "anhang", "nachweis"].iter().any(|w| t.name.contains(w));
+            let removes = ["delete", "remove", "replace", "update", "set_"].iter().any(|w| t.name.contains(w));
+            assert!(!(touches && removes), "{}", t.name);
+        }
     }
 
     /// Gap L14: every tool of CONFIRM_TOOLS is listed with `confirm` and the
