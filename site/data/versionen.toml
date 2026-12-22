@@ -11,12 +11,13 @@
 # aktuell  exactly one line: built from the checkout, served at /handbuch/
 # pfad     every other line: path prefix, served at /<pfad>/handbuch/
 #
-# When release/0.4 is cut: give 0.4 ref = "release/0.4" and pfad = "0.4",
-# drop its aktuell, and add 0.5 on top with aktuell = true.
+# When release/0.5 is cut: give 0.5 ref = "release/0.5" and pfad = "0.5",
+# drop its aktuell, and add 0.6 on top with aktuell = true. 0.4 was never
+# released (0.5.0 followed 0.3.0), so it has no line.
 
 [[linie]]
-version = "0.4"
-titel = "Rechnungsstellung"
+version = "0.5"
+titel = "Verkauf und Buchhaltung"
 ref = "development"
 aktuell = true
 
