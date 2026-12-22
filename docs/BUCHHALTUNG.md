@@ -724,7 +724,7 @@ den Beleg gehängt – an jeden Eingangs-, Eigen- oder Einlagebeleg mit Status
   `Datei_Name`, `Datei_Typ`, `Groesse`, `Erfasst_Am`, `Erfasst_Von` und
   optional `Bemerkung` (≤ 500 Zeichen). Eindeutig je
   `Eingangsbeleg_ID`+`Nachweis_Nr`. Höchstens 20 Nachweise je Beleg, 20 MB je
-  Datei; eine `.pdf` muss mit `%PDF` beginnen; dieselbe Datei (SHA-256) wie
+  Datei, 40 MB zusammen; eine `.pdf` muss mit `%PDF` beginnen; dieselbe Datei (SHA-256) wie
   die Belegdatei, ein Anhang oder ein anderer Nachweis wird abgelehnt.
 - **Nichts am Beleg ändert sich:** Status, Betrag, Buchungen, Belegdatei (auch
   das PDF eines Eigen-/Einlagebelegs) bleiben; die Zeile von
@@ -743,7 +743,8 @@ den Beleg gehängt – an jeden Eingangs-, Eigen- oder Einlagebeleg mit Status
 - **REST:** `POST /api/sales/incoming/{id}/proofs` (Multipart: `nachweis` =
   eine Datei, `bemerkung`, `confirm=true`),
   `POST /api/sales/incoming/{id}/proofs/{n}/invalid` (`{"grund", "confirm": true}`);
-  Recht `einstellungen` wie die Freigabe. `GET /api/sales/incoming/{id}`
+  Recht `einstellungen` wie die Freigabe (über MCP wie alle Belegwerkzeuge der
+  Zugang der Instanz plus Bestätigung). `GET /api/sales/incoming/{id}`
   liefert `nachweise` (Nummer, Datei, SHA-256, Größe, Zeit, Benutzer,
   Bemerkung, `gueltig`, Ungültig-Vermerk); `anhaenge` enthält nur noch die
   gewöhnlichen Anhänge.

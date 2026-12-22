@@ -88,7 +88,7 @@ Zeile, die Sie nutzen, gehört als eigene Zeile in Ihre
 | 22.12.2026 | – | 1.6, 2.6, 3.7, 3.8, 5, L20, L21, A17 | KI: „KI fragen“ im Kamerafenster (auch Claude API von Anthropic), Chatverlauf in eigener Datei, „Belege per KI lesen“ auch über Claude |
 | 22.12.2026 | – | 1.6, 3.8, L22 | Händler-Schnittstellen DigiKey und Mouser (Preis- und Produktabfrage) |
 | 22.12.2026 | – | 3.7, L7, L14 | Lücken nachgeführt: Sicherung ohne Ablage, KI-Werkzeuge ohne Bestätigung |
-| 22.12.2026 | v53 | 2.6, 2.6.4, 2.7, 3.3–3.6, 4.6, 5 | Nachweise an freigegebenen Belegen nachreichen (N1, N2 … mit SHA-256, nur anfügen, nie ersetzen oder löschen, falsche nur als ungültig markieren) |
+| 22.12.2026 | v53 | 2.6, 2.6.4, 2.7, 3.3–3.7, 4.6, 5 | Nachweise an freigegebenen Belegen nachreichen (N1, N2 … mit SHA-256, nur anfügen, nie ersetzen oder löschen, falsche nur als ungültig markieren) |
 | 22.12.2026 | – | 2.6.3, 3.7, 4.2, 5, L14 | Lücke L14 geschlossen: KI schreibt Entwürfe, Betriebsdaten, eigene Bankkonten, Adressen, Lieferantenangebote und das Einlagern nur mit Bestätigung (sonst Vorschau); Einlagern mit WE/RE-Buchung über die KI braucht bei genanntem Benutzer das Recht `einstellungen` |
 
 ---
@@ -688,7 +688,7 @@ verändern.
   Grund angezeigt.
 - An einen **stornierten** oder **verworfenen** Beleg nimmt ElagER keine
   Nachweise mehr an.
-- Recht: wie das Freigeben `einstellungen` (Buchhaltung).
+- Recht: in Oberfläche und REST wie das Freigeben `einstellungen` (Buchhaltung); über die KI gilt wie bei allen Belegwerkzeugen der Zugang der Instanz, geschützt durch die Bestätigung (siehe 3.7).
 
 **Ihre Angaben:**
 

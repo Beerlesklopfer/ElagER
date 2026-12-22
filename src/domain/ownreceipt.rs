@@ -436,13 +436,17 @@ pub async fn add_attachments(db: &Db, actor: &Actor, id: i64, files: Vec<NewFile
     if status != incoming::NEW {
         return Err(conflict(format!("Eingangsbeleg {nr} ist {status}: Anhänge lassen sich nur bei neuen Belegen nachreichen")));
     }
+    let proof_col = if super::receiptproof::available(&tx.schema) { "Nachweis_Nr" } else { "NULL AS Nachweis_Nr" };
     let rows = tx
-        .query(&format!("SELECT Nr, Datei_SHA256, {} AS Groesse FROM {} WHERE Eingangsbeleg_ID = ?", incoming::length_of(tx.backend, "Datei"), incoming::ATTACHMENTS), &[Value::Int(id)])
+        .query(&format!("SELECT Nr, {proof_col}, Datei_SHA256, {} AS Groesse FROM {} WHERE Eingangsbeleg_ID = ?", incoming::length_of(tx.backend, "Datei"), incoming::ATTACHMENTS), &[Value::Int(id)])
         .await?;
     let known: Vec<String> = rows.iter().filter_map(|r| r.get("datei_sha256").and_then(|v| v.as_str().map(str::to_string))).collect();
-    let bytes: usize = rows.iter().filter_map(|r| r.get("groesse").and_then(|v| v.as_i64())).map(|n| n.max(0) as usize).sum();
     let last = rows.iter().filter_map(|r| r.get("nr").and_then(|v| v.as_i64())).max().unwrap_or(0);
-    check_files(&files, rows.len(), bytes, &known)?;
+    // late proofs (v53) do not count toward the attachment limits (they have their own);
+    // their hashes and numbers do count (no file twice, numbers go on)
+    let ordinary: Vec<_> = rows.iter().filter(|r| r.get("nachweis_nr").and_then(|v| v.as_i64()).is_none()).collect();
+    let bytes: usize = ordinary.iter().filter_map(|r| r.get("groesse").and_then(|v| v.as_i64())).map(|n| n.max(0) as usize).sum();
+    check_files(&files, ordinary.len(), bytes, &known)?;
     for (i, a) in files.iter().enumerate() {
         tx.execute(
             &format!("INSERT INTO {} (Eingangsbeleg_ID, Nr, Datei, Datei_Name, Datei_Typ, Datei_SHA256, Erfasst_Von) VALUES (?, ?, ?, ?, ?, ?, ?)", incoming::ATTACHMENTS),

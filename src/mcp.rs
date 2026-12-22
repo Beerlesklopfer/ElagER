@@ -1149,7 +1149,6 @@ async fn bank_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Resu
     })
 }
 
-/// The files `anhaenge` (datei_name + datei_base64 each) of a tool call.
 /// The one file of add_receipt_proof (`datei_name` + `datei_base64`).
 fn proof_file(a: &J) -> Result<domain::incoming::NewFile> {
     use base64::Engine;
@@ -1160,6 +1159,7 @@ fn proof_file(a: &J) -> Result<domain::incoming::NewFile> {
     Ok(domain::incoming::NewFile { name, bytes })
 }
 
+/// The files `anhaenge` (datei_name + datei_base64 each) of a tool call.
 fn base64_files(a: &J) -> Result<Vec<domain::incoming::NewFile>> {
     use base64::Engine;
     let mut files = Vec::new();

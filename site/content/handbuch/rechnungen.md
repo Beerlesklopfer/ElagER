@@ -237,13 +237,13 @@ Zwei Belege, die ElagER selbst als PDF erstellt – beide landen als Eingangsbel
 
 ### Nachweise nachreichen
 
-Kommt eine Unterlage erst, wenn der Beleg schon freigegeben und gebucht ist – die Originalrechnung zu einem Eigenbeleg, der unterschriebene Eigenbeleg, ein Lieferschein –, hängt **Nachweis nachreichen** im geöffneten Beleg sie als **Nachweis** an. Das geht bei jedem Eingangs-, Eigen- oder Einlagebeleg mit Status **neu** oder **freigegeben**, nicht bei stornierten oder verworfenen. Eine Datei je Nachweis (PDF, Bild oder XML, höchstens 20 MB, höchstens 20 Nachweise je Beleg), dazu optional eine **Bemerkung**, z. B. „Datum auf Rechnung 16.03., Beleg 13.03.“. ElagER nennt vor dem Speichern Datei und Größe und fragt nach.
+Kommt eine Unterlage erst, wenn der Beleg schon freigegeben und gebucht ist – die Originalrechnung zu einem Eigenbeleg, der unterschriebene Eigenbeleg, ein Lieferschein –, hängt **Nachweis nachreichen** im geöffneten Beleg sie als **Nachweis** an. Das geht bei jedem Eingangs-, Eigen- oder Einlagebeleg mit Status **neu** oder **freigegeben**, nicht bei stornierten oder verworfenen. Eine Datei je Nachweis (PDF, Bild oder XML, höchstens 20 MB, höchstens 20 Nachweise und 40 MB je Beleg), dazu optional eine **Bemerkung**, z. B. „Datum auf Rechnung 16.03., Beleg 13.03.“. ElagER nennt vor dem Speichern Datei und Größe und fragt nach.
 
 - Jeder Nachweis bekommt die nächste Nummer **N1, N2 …** des Belegs, seinen **SHA-256** (in der Liste gekürzt, ⧉ kopiert ihn ganz), Zeitpunkt und Benutzer; das Anfügen steht im Änderungsprotokoll.
 - **Buchung, Betrag, Status und Beleg-PDF bleiben unverändert** – gebucht wird nichts.
 - Ein Nachweis lässt sich **weder ersetzen noch löschen** (auch nicht über die API, die KI oder direkt in der Datenbank). Ist einer falsch, **Als ungültig markieren** mit Grund (Pflicht): Er bleibt durchgestrichen mit Grund, Zeitpunkt und Benutzer in der Liste, die Datei bleibt abrufbar. Die Markierung lässt sich nicht zurücknehmen; den richtigen Nachweis einfach zusätzlich nachreichen.
 - Dieselbe Datei wie die Belegdatei, ein Anhang oder ein anderer Nachweis wird abgelehnt.
-- Recht: **Einstellungen** (wie das Freigeben).
+- Recht: **Einstellungen** (wie das Freigeben); über die KI (`add_receipt_proof`) gilt wie bei allen Belegwerkzeugen der Zugang der Instanz, nur mit Bestätigung.
 
 **Offene Verbindlichkeiten** listet freigegebene Belege mit offenem Betrag (ältester zuerst, mit Fälligkeit und Tagen überfällig); Gutschriften und Überzahlungen stehen dort mit negativem Saldo und dem Knopf **Erstattung erhalten**.
 

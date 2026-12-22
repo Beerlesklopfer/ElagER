@@ -349,7 +349,7 @@ fn anhang_rules(b: Backend) -> Vec<Rule> {
             format!(
                 "NOT EXISTS (SELECT 1 FROM elager_eingangsbeleg e WHERE e.ID = NEW.Eingangsbeleg_ID \
                  AND (e.Status = 'neu' OR (e.Status = 'freigegeben' AND NEW.Nachweis_Nr IS NOT NULL))) \
-                 OR NEW.Ungueltig_Am IS NOT NULL OR NEW.Ungueltig_Von IS NOT NULL OR NEW.Ungueltig_Grund IS NOT NULL \
+                 OR NEW.Ungueltig_Am IS NOT NULL OR NEW.Ungueltig_Von IS NOT NULL OR NEW.Ungueltig_Grund IS NOT NULL OR NEW.Nachweis_Nr < 1 \
                  OR EXISTS (SELECT 1 FROM {ATTACHMENTS} o WHERE o.ID = NEW.ID OR (o.Eingangsbeleg_ID = NEW.Eingangsbeleg_ID \
                  AND (o.Nr = NEW.Nr OR o.Nachweis_Nr = NEW.Nachweis_Nr)))"
             ),

@@ -341,7 +341,9 @@
   let proofOpen = $state(false);
   let proofFile = $state(null);
   let proofNote = $state('');
-  function openProof() { proofFile = null; proofNote = ''; proofOpen = true; }
+  // the dialog stays mounted: a new form (and file field) each time it opens
+  let proofRun = $state(0);
+  function openProof() { proofFile = null; proofNote = ''; proofRun += 1; proofOpen = true; }
   async function addProof(e) {
     e?.preventDefault();
     if (!proofFile || !doc) return;
@@ -928,11 +930,13 @@
 </Modal>
 
 <Modal bind:open={proofOpen} title={doc ? `${t('proof.add')} – ${doc.belegnr}` : ''} width={520} name="proof-add">
+  {#key proofRun}
   <form id={`proof-${uid}`} class="form" onsubmit={addProof}>
     <p class="small">{t('proof.dialog_text')}</p>
     <label>{t('proof.file')}<input type="file" accept=".pdf,application/pdf,image/*,.xml" required onchange={(e) => (proofFile = e.currentTarget.files?.[0] ?? null)} /></label>
     <label>{t('proof.note')}<textarea rows="2" maxlength="500" bind:value={proofNote} placeholder={t('proof.note_example')}></textarea></label>
   </form>
+  {/key}
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (proofOpen = false)}>{t('common.cancel')}</button>
     <button class="btn primary" type="submit" form={`proof-${uid}`} disabled={busy || !proofFile}>{t('proof.add_ok')}</button>

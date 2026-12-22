@@ -105,7 +105,10 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     assert_eq!(count(db, &format!("SELECT COUNT(*) FROM elager_audit WHERE tabelle = 'elager_eingangsbeleg_anhang' AND op = 'I' AND row_id = {row}")).await, 1, "in the audit trail");
 
     // N2; refused: the same content (proof, attachment, the document's PDF), a fake PDF, empty, too long a note
-    let got = add(db, &a, doc.id, nf("foto.jpg", b"\xFF\xD8 foto"), None).await.unwrap();
+    // a browser form sends line breaks as CRLF: stored as \n
+    let got = add(db, &a, doc.id, nf("foto.jpg", b"\xFF\xD8 foto"), Some("Foto vom Karton\r\nzweite Zeile")).await.unwrap();
+    assert_eq!(got.nachweise[1].bemerkung.as_deref(), Some("Foto vom Karton\nzweite Zeile"));
+    assert!(add(db, &a, doc.id, nf("y.jpg", b"y"), Some("mit \u{7} Klingel")).await.unwrap_err().to_string().contains("Steuerzeichen"));
     assert_eq!(got.nachweise.iter().map(|n| (n.nachweis_nr, n.nr)).collect::<Vec<_>>(), vec![(1, 2), (2, 3)]);
     for (f, what) in [
         (nf("nochmal.pdf", rechnung), "schon am Beleg"),
@@ -147,6 +150,7 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     insert_refused(db, &ins, vec![Value::Int(id), Value::Int(20), Value::Int(5), blob(), ts(), Value::Text("gleich ungültig".into())], "Nachweise auch an").await;
     insert_refused(db, &ins, vec![Value::Int(id), Value::Int(20), Value::Int(2), blob(), Value::Null, Value::Null], "Nachweise auch an").await;
     insert_refused(db, &ins, vec![Value::Int(id), Value::Int(3), Value::Int(9), blob(), Value::Null, Value::Null], "Nachweise auch an").await;
+    insert_refused(db, &ins, vec![Value::Int(id), Value::Int(20), Value::Int(0), blob(), Value::Null, Value::Null], "Nachweise auch an").await;
     assert_eq!(count(db, &format!("SELECT COUNT(*) FROM {t} WHERE Eingangsbeleg_ID = {id}")).await, 3);
 
     // marked invalid: reason required, once; the file stays, listed with the mark

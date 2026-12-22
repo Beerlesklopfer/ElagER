@@ -35,6 +35,8 @@ use serde::Serialize;
 pub const MAX_PROOFS: usize = 20;
 /// Longest note and reason (characters, as the columns).
 pub const MAX_NOTE: usize = 500;
+/// Most bytes of all proofs of one document together (as the attachments).
+pub const MAX_TOTAL: usize = super::ownreceipt::MAX_TOTAL;
 
 /// Whether the database has the proof columns (v53).
 pub fn available(schema: &Schema) -> bool {
@@ -124,9 +126,11 @@ pub struct AddPlan {
 
 const UNCHANGED: &str = "Buchung, Betrag, Status und Datei des Belegs bleiben unverändert; der Nachweis lässt sich danach weder ersetzen noch löschen, nur als ungültig markieren.";
 
-/// A note or reason: trimmed, empty is None, at most [`MAX_NOTE`] characters.
+/// A note or reason: line breaks as `\n` (a browser form sends CRLF), trimmed,
+/// empty is None, at most [`MAX_NOTE`] characters.
 fn text_in(t: Option<&str>, what: &str) -> Result<Option<String>> {
-    let t = t.map(str::trim).filter(|t| !t.is_empty());
+    let t = t.map(|t| t.replace("\r\n", "\n").replace('\r', "\n"));
+    let t = t.as_deref().map(str::trim).filter(|t| !t.is_empty());
     if let Some(t) = t {
         if t.chars().count() > MAX_NOTE {
             return Err(invalid(format!("{what} ist zu lang (höchstens {MAX_NOTE} Zeichen)")));
@@ -170,7 +174,9 @@ async fn plan_tx(tx: &mut Tx, id: i64, file: &NewFile, bemerkung: Option<&str>, 
         return Err(invalid(format!("Nachweis {name} ist keine PDF-Datei (beginnt nicht mit %PDF)")));
     }
     let sha = incoming::sha256(&file.bytes);
-    let rows = tx.query(&format!("SELECT Nr, Nachweis_Nr, Datei_SHA256 FROM {ATTACHMENTS} WHERE Eingangsbeleg_ID = ?"), &[Value::Int(id)]).await?;
+    let rows = tx
+        .query(&format!("SELECT Nr, Nachweis_Nr, Datei_SHA256, {} AS laenge FROM {ATTACHMENTS} WHERE Eingangsbeleg_ID = ?", incoming::length_of(tx.backend, "Datei")), &[Value::Int(id)])
+        .await?;
     let same = |h: Option<String>| h.is_some_and(|h| h.eq_ignore_ascii_case(&sha));
     if same(r.text("datei_sha256")) || rows.iter().any(|x| same(x.text("datei_sha256"))) {
         return Err(conflict(format!("Datei {name} ist schon am Beleg {nr} (gleicher SHA-256 {sha})")));
@@ -178,6 +184,10 @@ async fn plan_tx(tx: &mut Tx, id: i64, file: &NewFile, bemerkung: Option<&str>, 
     let proofs = rows.iter().filter(|x| x.int("nachweis_nr").is_some()).count();
     if proofs >= MAX_PROOFS {
         return Err(invalid(format!("Höchstens {MAX_PROOFS} Nachweise je Beleg ({nr} hat schon {proofs})")));
+    }
+    let stored: usize = rows.iter().filter(|x| x.int("nachweis_nr").is_some()).filter_map(|x| x.int("laenge")).map(|n| n.max(0) as usize).sum();
+    if stored + file.bytes.len() > MAX_TOTAL {
+        return Err(invalid(format!("Nachweise zusammen höchstens {} MB je Beleg", MAX_TOTAL >> 20)));
     }
     let next = |k: &str| rows.iter().filter_map(|x| x.int(k)).max().unwrap_or(0) + 1;
     Ok(AddPlan {
