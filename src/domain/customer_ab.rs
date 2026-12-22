@@ -519,7 +519,7 @@ async fn offer_lines(tx: &mut Tx, kosten_id: i64) -> Result<Option<(String, Vec<
 }
 
 /// A quantity the German way (1,5).
-fn de_qty(d: Decimal) -> String {
+pub(crate) fn de_qty(d: Decimal) -> String {
     d.normalize().to_string().replace('.', ",")
 }
 
@@ -1789,18 +1789,18 @@ pub async fn material(db: &Db, id: i64) -> Result<Material> {
 }
 
 /// An active claim on a variant with what is still open of it.
-struct Claim {
-    id: i64,
-    ab: i64,
-    menge: Decimal,
+pub(crate) struct Claim {
+    pub(crate) id: i64,
+    pub(crate) ab: i64,
+    pub(crate) menge: Decimal,
     /// not yet withdrawn for the AB's project
-    open: Decimal,
+    pub(crate) open: Decimal,
 }
 
 /// Active claims on variant `v` (oldest first). Withdrawals booked for an
 /// AB's project since its claims were made (net, `bauteilbewegung.PMMenge`)
 /// consume the claims of that project in the order they were made.
-async fn open_claims(tx: &mut Tx, v: i64) -> Result<Vec<Claim>> {
+pub(crate) async fn open_claims(tx: &mut Tx, v: i64) -> Result<Vec<Claim>> {
     let rows = tx
         .query(
             &format!(
@@ -2071,6 +2071,9 @@ pub struct Confirmed {
     pub reservierungen: usize,
     /// the material check right after (what is missing)
     pub material: Option<Material>,
+    /// material not covered, with the ABs confirmed earlier that hold it
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warnung: Option<String>,
 }
 
 /// Confirms draft `id`: number, VAT rates of today, down payment, clerk, PDF
@@ -2084,7 +2087,42 @@ pub async fn confirm(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<C
         .await
         .map_err(|e| anyhow!("Bestätigen abgebrochen: {e}"))??;
     r.material = material(db, id).await.ok();
+    if let Some(m) = &r.material {
+        r.warnung = shortage_warning(db, id, m).await.unwrap_or_else(|e| {
+            tracing::warn!("Materialprüfung nach dem Bestätigen: {e:#}");
+            None
+        });
+    }
     Ok(r)
+}
+
+/// „Material nicht gedeckt: 10k 0603 fehlt 2 (reserviert für AB2026-0001 (Kunde): 4 Stück)“
+/// for the lines of AB `id` that are missing (None: everything is there).
+async fn shortage_warning(db: &Db, id: i64, m: &Material) -> Result<Option<String>> {
+    let short: Vec<&MaterialLine> = m.zeilen.iter().filter(|z| z.fehlt > Decimal::ZERO).collect();
+    if short.is_empty() {
+        return Ok(None);
+    }
+    let vs: Vec<i64> = short.iter().map(|z| z.variante_id).collect();
+    let mut held = super::ab_reservation::of_variants(db, Some(&vs)).await?;
+    let parts: Vec<String> = short
+        .iter()
+        .map(|z| {
+            let others = held
+                .get_mut(&z.variante_id)
+                .map(|r| {
+                    r.auftraege.retain(|a| a.kundenab_id != id);
+                    r.text(None)
+                })
+                .unwrap_or_default();
+            if others.is_empty() {
+                format!("{} fehlt {}", z.bezeichnung, de_qty(z.fehlt))
+            } else {
+                format!("{} fehlt {} (reserviert für {})", z.bezeichnung, de_qty(z.fehlt), others.join(", "))
+            }
+        })
+        .collect();
+    Ok(Some(format!("Material nicht gedeckt: {}", parts.join("; "))))
 }
 
 async fn confirm_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Confirmed> {
@@ -2197,7 +2235,7 @@ async fn confirm_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<C
     tx.commit().await?;
     written.keep();
     tracing::info!("Auftragsbestätigung {nummer} bestätigt ({})", actor.user);
-    Ok(Confirmed { id, nummer, datei: rel, sha256, summe_brutto: t.brutto, anzahlung_betrag: ab.anzahlung_betrag, reservierungen: reserved, material: None })
+    Ok(Confirmed { id, nummer, datei: rel, sha256, summe_brutto: t.brutto, anzahlung_betrag: ab.anzahlung_betrag, reservierungen: reserved, material: None, warnung: None })
 }
 
 /// Cancels a confirmed AB (storniert, final) and releases its material. Not

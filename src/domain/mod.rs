@@ -4,6 +4,7 @@
 //! Fachlogik von ElagER. GUI (REST) und KI-Schnittstelle (MCP) rufen
 //! ausschließlich diese Funktionen auf – es gibt nur eine Wahrheit.
 
+pub mod ab_reservation;
 pub mod address_emails;
 pub mod bank;
 pub mod bankimport;

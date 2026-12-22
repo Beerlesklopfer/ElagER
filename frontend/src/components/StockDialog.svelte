@@ -48,6 +48,21 @@
   let labelDefaults = $state({});
 
   const variantMode = $derived(!entry && mode === 'in');
+  // taking out: what confirmed order confirmations reserve of the variant (null: nothing).
+  // Taking more than is free is allowed; the dialog only warns (the server warns again).
+  let reserved = $state(null);
+  let reservedReq = 0;
+  $effect(() => {
+    const vid = open && mode === 'out' ? entry?.bauteilvariante_id : null;
+    untrack(() => {
+      reserved = null;
+      if (!vid) return;
+      const n = ++reservedReq;
+      api.get(`/stock/reservations?variant_id=${vid}`).then((r) => { if (n === reservedReq) reserved = r; }).catch(() => {});
+    });
+  });
+  const overReserved = $derived(mode === 'out' && reserved && typed > 0 && typed > Number(reserved.frei));
+  const reservedList = $derived((reserved?.auftraege ?? []).map((a) => (a.kundenab_id > 0 ? `${[a.nummer ?? `#${a.kundenab_id}`, a.kunde].filter(Boolean).join(' · ')}: ${qty(a.menge)}` : qty(a.menge))).join(', '));
   // the existing place booked in onto (the dialog's entry or the place chosen)
   const inPlace = $derived(mode !== 'in' ? null : entry ?? (target.startsWith('e:') ? places.find((e) => e.id === Number(target.slice(2))) ?? null : null));
   const maxOf = (e) => (e?.hoechstmenge === null || e?.hoechstmenge === undefined || e?.hoechstmenge === '' ? null : Number(e.hoechstmenge));
@@ -212,6 +227,7 @@
         });
       }
       if (r) toast(t('storage.booked', { before: qty(r.menge_vorher), after: qty(r.menge_nachher) }));
+      if (r?.warnung) toast(r.warnung, 'warn', 10000);
       open = false;
       // everything showing stock (storage view, the camera window's scan result) reloads
       window.dispatchEvent(new Event('elager:stock'));
@@ -305,6 +321,9 @@
         {/if}
       </fieldset>
     {/if}
+    {#if overReserved}
+      <p class="warn small" role="status">{t('reservation.out_warning', { free: qty(Math.max(0, Number(reserved.frei))), list: reservedList })}</p>
+    {/if}
     {#if mode !== 'move'}
       <label class="field">{t('storage.reason')}<input type="text" bind:value={reason} /></label>
     {/if}
@@ -323,5 +342,6 @@
   .split p { margin: 0; }
   .form { display: grid; gap: var(--s3); }
   .error { margin: 0; padding: var(--s2) var(--s3); border-left: 3px solid var(--red); color: var(--red); background: rgba(23, 32, 30, 0.04); border-radius: var(--r-s); }
+  .warn { margin: 0; padding: var(--s2) var(--s3); border-left: 3px solid var(--amber); background: var(--amber-tint); color: #6d4c06; border-radius: var(--r-s); }
   .big { height: 48px; font-size: 1.5rem; font-family: var(--mono); }
 </style>

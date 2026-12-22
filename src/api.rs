@@ -603,6 +603,7 @@ pub fn router(state: Shared) -> Router {
         .route("/stock/count", post(count))
         .route("/stock/transfer", post(transfer))
         .route("/stock/movements", get(movements))
+        .route("/stock/reservations", get(stock_reservations))
         .route("/stock/below-min", get(below_min))
         .route("/stock/value", get(stock_value))
         .route("/stock/value.csv", get(stock_value_csv))
@@ -1234,8 +1235,35 @@ async fn list_parts(State(st): State<Shared>, Query(f): Query<parts::PartFilter>
     Ok(Json(parts::list_parts(&st.db, &f).await?))
 }
 
-async fn get_part(State(st): State<Shared>, Path(id): Path<i64>) -> R<parts::PartDetail> {
-    Ok(Json(parts::part_detail(&st.db, id).await?))
+async fn get_part(State(st): State<Shared>, access: Access, Path(id): Path<i64>) -> R<parts::PartDetail> {
+    let mut d = parts::part_detail(&st.db, id).await?;
+    if !sees_sales(&access) {
+        domain::ab_reservation::redact_rows(&mut d.varianten);
+    }
+    Ok(Json(d))
+}
+
+/// Order confirmations and customers are sales data (`/sales` needs the right
+/// `einstellungen`): a logged-in user without it sees reserved quantities only.
+fn sees_sales(access: &Access) -> bool {
+    !matches!(access, Access::Session(u) if !u.may(crate::auth::Right::Einstellungen))
+}
+
+#[derive(Deserialize)]
+struct ReservationsQ {
+    variant_id: i64,
+}
+
+/// What confirmed order confirmations reserve of a variant and what is free
+/// (`null` when nothing is reserved).
+async fn stock_reservations(State(st): State<Shared>, access: Access, Query(q): Query<ReservationsQ>) -> R<Option<domain::ab_reservation::VariantReservation>> {
+    let mut r = domain::ab_reservation::of_variant(&st.db, q.variant_id).await?;
+    if !sees_sales(&access) {
+        if let Some(r) = r.as_mut() {
+            r.redact();
+        }
+    }
+    Ok(Json(r))
 }
 
 /// ECAD data per variant (symbol, footprints of its package, 3D models). The
@@ -1321,8 +1349,8 @@ async fn delete_supplier(State(st): State<Shared>, User(a): User, Path(id): Path
     Ok(ok())
 }
 
-async fn book(State(st): State<Shared>, User(a): User, Json(b): Json<stock::Booking>) -> R<stock::BookingResult> {
-    Ok(Json(stock::book(&st.db, &a, &b).await?))
+async fn book(State(st): State<Shared>, User(a): User, access: Access, Json(b): Json<stock::Booking>) -> R<stock::BookingResult> {
+    Ok(Json(stock::book_checked(&st.db, &a, &b, sees_sales(&access)).await?))
 }
 
 /// The split a booking in would get (home place up to its maximum, rest into the
@@ -4381,9 +4409,13 @@ async fn ai_ocr(State(st): State<Shared>, Json(b): Json<crate::aichat::OcrReq>) 
     Ok(Json(crate::aichat::ocr(&st, b).await?))
 }
 
-async fn box_contents(State(st): State<Shared>, Path(id): Path<i64>) -> R<Vec<crate::db::Row>> {
+async fn box_contents(State(st): State<Shared>, access: Access, Path(id): Path<i64>) -> R<Vec<crate::db::Row>> {
     // id 0 = entries without a box
-    Ok(Json(misc::box_contents(&st.db, if id == 0 { None } else { Some(id) }).await?))
+    let mut rows = misc::box_contents(&st.db, if id == 0 { None } else { Some(id) }).await?;
+    if !sees_sales(&access) {
+        domain::ab_reservation::redact_rows(&mut rows);
+    }
+    Ok(Json(rows))
 }
 
 /// The projects that use a box as Projektkiste or Bestückerkiste.
@@ -7896,6 +7928,9 @@ mod login_tests {
         let origin = format!("http://{addr}");
         let lea_hdr: Vec<(&str, &str)> = vec![("Cookie", lea.as_str()), ("Origin", origin.as_str())];
         assert_eq!(http(addr, "GET", "/api/overview", &lea_hdr, "").await.status, 200);
+        // reserved quantities are for every reader (ABs and customers only with the right, see sees_sales)
+        let r = http(addr, "GET", "/api/stock/reservations?variant_id=1", &lea_hdr, "").await;
+        assert_eq!((r.status, r.body.as_str()), (200, "null"));
         for (m, p) in [("POST", "/api/stock/book"), ("PUT", "/api/parts/1"), ("POST", "/api/orders"), ("POST", "/api/printers/print"), ("PUT", "/api/settings/elager")] {
             let r = http(addr, m, p, &lea_hdr, "{}").await;
             assert_eq!(r.status, 403, "{m} {p}: {}", r.body);

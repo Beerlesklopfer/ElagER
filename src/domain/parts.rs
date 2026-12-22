@@ -206,7 +206,9 @@ pub async fn list_parts(db: &Db, f: &PartFilter) -> Result<Page> {
          FROM bauteil b LEFT JOIN tree_typ t ON t.ID = b.tree_typ_ID {where_sql} \
          ORDER BY b.Bezeichnung LIMIT {limit} OFFSET {offset}"
     );
-    let rows = db.query(&sql, &params).await?;
+    let mut rows = db.query(&sql, &params).await?;
+    // material reserved by confirmed order confirmations (ElagER's own data)
+    super::ab_reservation::annotate_parts(db, &mut rows).await?;
     Ok(Page { total, rows })
 }
 
@@ -262,7 +264,9 @@ pub async fn part_detail(db: &Db, id: i64) -> Result<PartDetail> {
         Some(t) => type_path(db, t).await?,
         None => String::new(),
     };
-    let varianten = variant_rows(db, "v.Bauteil_ID = ?", &p).await?;
+    let mut varianten = variant_rows(db, "v.Bauteil_ID = ?", &p).await?;
+    // reserved for confirmed order confirmations and free (ElagER's own data)
+    super::ab_reservation::annotate(db, &mut varianten, "id").await?;
     let mut lager = db
         .query(
             "SELECT k.*, x.Bezeichnung AS kiste, x.Lagerort AS lagerort, v.Bezeichnung AS variante, g.Bezeichnung AS gehause, \
@@ -369,7 +373,6 @@ pub async fn part_detail(db: &Db, id: i64) -> Result<PartDetail> {
         .await?;
     let menge_gesamt = lager.iter().filter_map(|l| l.float("menge")).sum();
     let datenblaetter = super::datasheets::list_of(db, id).await?;
-    let mut varianten = varianten;
     // counts only with the datasheet table (without the extension they are absent, not 0)
     if super::datasheets::available(&*db.schema().await) {
         super::datasheets::count_per_variant(&mut varianten, &datenblaetter);

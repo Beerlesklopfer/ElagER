@@ -146,7 +146,7 @@
                   {#if p.info}<div class="small muted clip">{p.info}</div>{/if}</div></div></td>
                 <td class="muted">{p.typ ?? ''}</td>
                 <td class="num">{p.varianten}</td>
-                <td class="num mono" class:zero={!p.menge}>{qty(p.menge)}</td>
+                <td class="num mono" class:zero={!p.menge}>{qty(p.menge)}{#if Number(p.ab_reserviert) > 0}<div class="small muted" title={t('reservation.hint')}>{t('reservation.reserved', { n: qty(p.ab_reserviert) })}</div>{/if}</td>
               </tr>
             {/each}
           </tbody>
