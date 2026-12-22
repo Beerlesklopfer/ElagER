@@ -67,10 +67,10 @@ export async function seed(base) {
   };
 
   // company (Einstellungen → Betrieb): invoices, offers and the bookkeeping need it
-  await tool('set_company', { name: 'Testbetrieb E2E', strasse: 'Teststraße 1', plz: '12345', ort: 'Teststadt', land: 'DE', kleinunternehmer: true, zahlungsziel_tage: 14, stundensatz: 50 });
+  await tool('set_company', { confirm: true, name: 'Testbetrieb E2E', strasse: 'Teststraße 1', plz: '12345', ort: 'Teststadt', land: 'DE', kleinunternehmer: true, zahlungsziel_tage: 14, stundensatz: 50 });
 
-  ids.supplier = idOf(await tool('create_address', { name: 'Testlieferant', company: 'Testlieferant GmbH', city: 'Berlin', email: 'lieferant@example.invalid', supplier: true, manufacturer: true }));
-  ids.customer = idOf(await tool('create_address', { name: 'Testkunde', company: 'Testkunde AG', street: 'Kundenweg 2', zip: '54321', city: 'Hamburg', email: 'kunde@example.invalid', customer: true }));
+  ids.supplier = idOf(await tool('create_address', { confirm: true, name: 'Testlieferant', company: 'Testlieferant GmbH', city: 'Berlin', email: 'lieferant@example.invalid', supplier: true, manufacturer: true }));
+  ids.customer = idOf(await tool('create_address', { confirm: true, name: 'Testkunde', company: 'Testkunde AG', street: 'Kundenweg 2', zip: '54321', city: 'Hamburg', email: 'kunde@example.invalid', customer: true }));
 
   ids.boxA = idOf(await rest('POST', '/t/kiste', { bezeichnung: 'Testkiste A', nummer: 901, groesse: '4x3', lagerort: 'Regal E2E' }));
   ids.boxB = idOf(await rest('POST', '/t/kiste', { bezeichnung: 'Testkiste B', nummer: 902, groesse: '3x2', lagerort: 'Regal E2E' }));
@@ -87,13 +87,13 @@ export async function seed(base) {
   await tool('book_stock', { bauteilkiste_id: ids.place2, quantity: 50, reason: 'Anfangsbestand E2E' });
 
   // supplier offer, so orders know where to buy
-  await tool('add_supplier_offer', { variant_id: ids.variant, supplier_id: ids.supplier, order_no: 'TL-10K', unit_price: 0.02, pack_size: 1 });
-  await tool('add_supplier_offer', { variant_id: ids.variant2, supplier_id: ids.supplier, order_no: 'TL-100N', unit_price: 0.01, pack_size: 10 });
+  await tool('add_supplier_offer', { confirm: true, variant_id: ids.variant, supplier_id: ids.supplier, order_no: 'TL-10K', unit_price: 0.02, pack_size: 1 });
+  await tool('add_supplier_offer', { confirm: true, variant_id: ids.variant2, supplier_id: ids.supplier, order_no: 'TL-100N', unit_price: 0.01, pack_size: 10 });
 
   // a part with a supplier and no order yet: the GUI orders it
   ids.part3 = idOf(await tool('create_part', { name: 'Diode 1N4148', type_id: typeId('Diode'), description: 'Wird in der Oberfläche bestellt' }), 'part_id');
   ids.variant3 = idOf(await tool('create_variant', { part_id: ids.part3, name: 'SOD-80', smd: true, unit_price: 0.03 }), 'variant_id');
-  await tool('add_supplier_offer', { variant_id: ids.variant3, supplier_id: ids.supplier, order_no: 'TL-4148', unit_price: 0.03, pack_size: 1 });
+  await tool('add_supplier_offer', { confirm: true, variant_id: ids.variant3, supplier_id: ids.supplier, order_no: 'TL-4148', unit_price: 0.03, pack_size: 1 });
 
   ids.order = idOf(await tool('create_order', { variant_id: ids.variant, quantity: 5, supplier_id: ids.supplier, note: 'Seed-Bestellung' }), 'order_id');
   ids.order2 = idOf(await tool('create_order', { variant_id: ids.variant2, quantity: 3, supplier_id: ids.supplier, note: 'Bestellung für den Wareneingang', allow_duplicate: true }), 'order_id');
@@ -107,10 +107,10 @@ export async function seed(base) {
     brutto: '11.90', netto_19: '10.00', ust_19: '1.90', buchungsfall: 'wareneingang', text: 'Seed-Eingangsbeleg', confirm: true,
   }));
 
-  ids.offer = idOf(await tool('create_offer', {
+  ids.offer = idOf(await tool('create_offer', { confirm: true,
     adr_id: ids.customer, bezeichnung: 'Testangebot', positionen: [{ bezeichnung: 'Arbeitszeit', menge: '2', einheit: 'HUR', einzelpreis: '50.00' }],
   }));
-  ids.invoice = idOf(await tool('create_invoice', {
+  ids.invoice = idOf(await tool('create_invoice', { confirm: true,
     adr_id: ids.customer, positionen: [{ bezeichnung: 'Reparatur', menge: '1', einzelpreis: '30.00' }],
   }));
 
