@@ -107,7 +107,7 @@ Für eine ganze Lieferung gibt es auf der Seite **Bestellungen** die Schaltfläc
 5. **Einlagern:** Ein Klick bucht über denselben Weg wie „Einlagern“ an der Position: Stück = Packungen × VPE, Einkaufspreis als gewichteter Mittelwert, Status eingelagert bzw. Teillieferung, Journal mit Bestellbezug. Übersteigt die Menge die Höchstmenge des Platzes, geht der Rest auf Wunsch ins **Reservelager**. Danach lassen sich das **Fachetikett** und das **Reserve-Etikett** drucken; der Assistent springt zur nächsten offenen Position.
 6. **Abschließen:** Die Zusammenfassung zeigt, was wohin gebucht wurde und welche Positionen noch offen sind. Nicht gelieferte Positionen bleiben unverändert offen.
 
-Für die KI gibt es dazu das lesende Werkzeug `delivery_lines` (offene Lieferungen, Positionen mit Platzvorschlägen); gebucht wird mit `receive_order` (`bauteilkiste_id` oder `box_id` + `compartment`).
+Für die KI gibt es dazu das lesende Werkzeug `delivery_lines` (offene Lieferungen, Positionen mit Platzvorschlägen); gebucht wird mit `receive_order` (`bauteilkiste_id` oder `box_id` + `compartment`) – nur mit `confirm: true`, ohne liefert es eine Vorschau.
 
 ### Bestellung per E-Mail an den Lieferanten
 
@@ -136,7 +136,7 @@ Weitere Fälle:
 - **Versandprotokoll:** Jeder Versuch steht bei der Bestellung, auch Fehlversuche.
 - Auf einem Server im offenen Netz (ohne Token und ohne Benutzer) ist das Versenden gesperrt.
 
-Betreff und Text der Mail stellt man unter Einstellungen → Betrieb ein ([E-Mail-Vorlagen]({{< relref "firmendaten.md#schritt-7-e-mail-vorlagen" >}})). Die KI hat dafür `list_purchase_orders`, `create_purchase_order`, `purchase_order_pdf` und `send_purchase_order_email` (nur mit `confirm: true`, mit `finish: true` für „Versand abschließen“).
+Betreff und Text der Mail stellt man unter Einstellungen → Betrieb ein ([E-Mail-Vorlagen]({{< relref "firmendaten.md#schritt-7-e-mail-vorlagen" >}})). Die KI hat dafür `list_purchase_orders`, `create_purchase_order` (nur mit `confirm: true`; ohne liefert es eine Vorschau), `purchase_order_pdf` und `send_purchase_order_email` (nur mit `confirm: true`, mit `finish: true` für „Versand abschließen“).
 
 ### Auftragsbestätigungen abholen
 

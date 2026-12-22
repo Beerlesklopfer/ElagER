@@ -284,6 +284,83 @@ pub(crate) struct Movement {
     pub(crate) stueck: f64,
 }
 
+/// Everything a receipt booking of an order line needs, checked before the
+/// first write ([`prepare_receipt`]).
+pub(crate) struct Prepared {
+    small: bool,
+    info: LineInfo,
+    adr: i64,
+    unit: f64,
+    chart: String,
+    goods: String,
+    clearing: String,
+}
+
+/// Whether a receipt of order line `line` on `datum` books WE/RE: Ok(Ok(_))
+/// yes, Ok(Err(Some(w))) no with warning `w`, Ok(Err(None)) no (bookkeeping
+/// not in use). Reads only.
+pub(crate) async fn prepare_receipt(tx: &mut Tx, line: &Row, datum: NaiveDate) -> Result<std::result::Result<Prepared, Option<String>>> {
+    if !available(&tx.schema) {
+        return Ok(Err(None));
+    }
+    // the bookkeeping is used from the first company version on
+    let Some(company) = sales_company::valid_on_tx(tx, datum, false).await? else {
+        let any = tx.scalar(&format!("SELECT COUNT(*) FROM {}", sales_company::TABLE), &[]).await?.as_i64().unwrap_or(0);
+        return Ok(Err((any > 0).then(|| format!("Keine WE/RE-Buchung: keine Firmendaten gültig am {} (FiBu → Firma)", super::einvoice::de_date(datum)))));
+    };
+    let info = line_info(tx, line).await?;
+    let id = info.id;
+    let Some(adr) = info.adr else {
+        return Ok(Err(Some(format!("Bestellposition #{id} ohne Lieferant – keine WE/RE-Buchung"))));
+    };
+    let Some(unit) = unit_price(tx, line, &info).await? else {
+        return Ok(Err(Some(format!("Bestellposition #{id} ({}) ohne Preis – keine WE/RE-Buchung", info.belegnr))));
+    };
+    let acc = Accounts::on(tx, datum).await?;
+    let (goods, clearing) = match (acc.get(GOODS), acc.get(CASE)) {
+        (Ok(g), Ok(c)) => (g, c),
+        (Err(e), _) | (_, Err(e)) => return Ok(Err(Some(format!("Keine WE/RE-Buchung: {e}")))),
+    };
+    if goods == clearing {
+        return Ok(Err(Some(format!("Keine WE/RE-Buchung: Wareneingang und WE/RE-Verrechnung haben dasselbe Konto {goods} – Kontenzuordnung prüfen"))));
+    }
+    if !(1900..=9999).contains(&chrono::Datelike::year(&datum)) {
+        return Ok(Err(Some(format!("Keine WE/RE-Buchung: ungültiges Jahr {datum}"))));
+    }
+    Ok(Ok(Prepared { small: company.kleinunternehmer, info, adr, unit, chart: acc.chart, goods, clearing }))
+}
+
+/// What receiving `pieces` of order line `id` today would book (preview of
+/// MCP `receive_order`, gap L14): nothing is written.
+#[derive(Debug, Serialize)]
+pub struct ReceiptPreview {
+    /// a WE/RE booking would be made
+    pub bucht: bool,
+    pub soll: Option<String>,
+    pub haben: Option<String>,
+    pub betrag: Option<Decimal>,
+    pub belegnr: Option<String>,
+    pub hinweis: Option<String>,
+}
+
+pub async fn receipt_preview(db: &Db, id: i64, pieces: f64) -> Result<ReceiptPreview> {
+    // reads only: no write lock
+    let mut tx = db.begin_read().await?;
+    let line = crud::get_tx(&mut tx, "bestellen", id).await?.ok_or_else(|| not_found(format!("Bestellposition #{id} nicht gefunden")))?;
+    let datum = super::today();
+    let out = match prepare_receipt(&mut tx, &line, datum).await? {
+        Err(w) => ReceiptPreview { bucht: false, soll: None, haben: None, betrag: None, belegnr: None, hinweis: w },
+        Ok(p) => match value_of(&mut tx, pieces, p.unit, p.small, datum).await? {
+            Ok(b) if b > Decimal::ZERO => ReceiptPreview { bucht: true, soll: Some(p.goods), haben: Some(p.clearing), betrag: Some(b), belegnr: Some(p.info.belegnr), hinweis: None },
+            Ok(_) => ReceiptPreview { bucht: false, soll: None, haben: None, betrag: None, belegnr: Some(p.info.belegnr), hinweis: None },
+            Err(why) => ReceiptPreview { bucht: false, soll: None, haben: None, betrag: None, belegnr: Some(p.info.belegnr), hinweis: Some(format!("Keine WE/RE-Buchung für Bestellposition #{id}: {why}")) },
+        },
+    };
+    // reads only: dropped, never committed
+    drop(tx);
+    Ok(out)
+}
+
 /// The WE/RE bookings of a receipt of order line `line` (the locked
 /// `bestellen` row) in the stock transaction `tx`; see the module docs.
 ///
@@ -293,44 +370,22 @@ pub(crate) struct Movement {
 /// number range) is checked before the first write, and a missing part is a
 /// warning in the answer. Only a database error aborts the receipt.
 pub(crate) async fn on_receipt(tx: &mut Tx, actor: &Actor, line: &Row, moves: &[Movement], datum: NaiveDate) -> Result<Outcome> {
+    on_receipt_as(tx, actor, line, moves, datum, true).await
+}
+
+/// [`on_receipt`]; with `may_book` false (MCP user without the accounting
+/// right, gap L14) a receipt that would book is refused before the first
+/// booking (`Forbidden`; the caller's transaction is dropped, nothing written).
+pub(crate) async fn on_receipt_as(tx: &mut Tx, actor: &Actor, line: &Row, moves: &[Movement], datum: NaiveDate, may_book: bool) -> Result<Outcome> {
     let mut out = Outcome::default();
-    if !available(&tx.schema) {
-        return Ok(out);
-    }
-    // the bookkeeping is used from the first company version on
-    let Some(company) = sales_company::valid_on_tx(tx, datum, false).await? else {
-        let any = tx.scalar(&format!("SELECT COUNT(*) FROM {}", sales_company::TABLE), &[]).await?.as_i64().unwrap_or(0);
-        if any > 0 {
-            out.warnungen.push(format!("Keine WE/RE-Buchung: keine Firmendaten gültig am {} (FiBu → Firma)", super::einvoice::de_date(datum)));
-        }
-        return Ok(out);
-    };
-    let info = line_info(tx, line).await?;
-    let id = info.id;
-    let Some(adr) = info.adr else {
-        out.warnungen.push(format!("Bestellposition #{id} ohne Lieferant – keine WE/RE-Buchung"));
-        return Ok(out);
-    };
-    let Some(unit) = unit_price(tx, line, &info).await? else {
-        out.warnungen.push(format!("Bestellposition #{id} ({}) ohne Preis – keine WE/RE-Buchung", info.belegnr));
-        return Ok(out);
-    };
-    let acc = Accounts::on(tx, datum).await?;
-    let (goods, clearing) = match (acc.get(GOODS), acc.get(CASE)) {
-        (Ok(g), Ok(c)) => (g, c),
-        (Err(e), _) | (_, Err(e)) => {
-            out.warnungen.push(format!("Keine WE/RE-Buchung: {e}"));
+    let Prepared { small, info, adr, unit, chart, goods, clearing } = match prepare_receipt(tx, line, datum).await? {
+        Ok(p) => p,
+        Err(w) => {
+            out.warnungen.extend(w);
             return Ok(out);
         }
     };
-    if goods == clearing {
-        out.warnungen.push(format!("Keine WE/RE-Buchung: Wareneingang und WE/RE-Verrechnung haben dasselbe Konto {goods} – Kontenzuordnung prüfen"));
-        return Ok(out);
-    }
-    if !(1900..=9999).contains(&chrono::Datelike::year(&datum)) {
-        out.warnungen.push(format!("Keine WE/RE-Buchung: ungültiges Jahr {datum}"));
-        return Ok(out);
-    }
+    let id = info.id;
     // the purchase order is locked already (before the order line); the supplier last
     if let Some(b) = info.bid {
         lock_order(tx, b).await?;
@@ -341,7 +396,7 @@ pub(crate) async fn on_receipt(tx: &mut Tx, actor: &Actor, line: &Row, moves: &[
         if receipt_booked(tx, m.bewegung_id).await? {
             continue;
         }
-        let betrag = match value_of(tx, m.stueck, unit, company.kleinunternehmer, datum).await? {
+        let betrag = match value_of(tx, m.stueck, unit, small, datum).await? {
             Ok(b) if b > Decimal::ZERO => b,
             Ok(_) => continue,
             Err(why) => {
@@ -349,11 +404,18 @@ pub(crate) async fn on_receipt(tx: &mut Tx, actor: &Actor, line: &Row, moves: &[
                 continue;
             }
         };
+        if !may_book {
+            return Err(super::DomainError::Forbidden(format!(
+                "Keine Berechtigung: Einlagern von Bestellposition #{id} bucht Wareneingang an WE/RE ({}) – dafür fehlt das Recht „Einstellungen“ (Buchhaltung); nichts eingelagert",
+                info.belegnr
+            ))
+            .into());
+        }
         let p = Post {
             belegdatum: datum,
             soll: goods.clone(),
             haben: clearing.clone(),
-            kontenrahmen: acc.chart.clone(),
+            kontenrahmen: chart.clone(),
             betrag,
             buchungsfall: CASE.into(),
             belegart: journal::KIND_INVOICE,
@@ -370,7 +432,7 @@ pub(crate) async fn on_receipt(tx: &mut Tx, actor: &Actor, line: &Row, moves: &[
         };
         out.buchungen.push(journal::post(tx, actor, &p).await?);
         // the invoice came first: take what its release booked as expense
-        for s in match_released(tx, actor, &info, m.bewegung_id, &acc.chart, &clearing, betrag, datum).await? {
+        for s in match_released(tx, actor, &info, m.bewegung_id, &chart, &clearing, betrag, datum).await? {
             out.buchungen.push(s.buchungsnr.clone());
             out.ausgleich.push(s);
         }
