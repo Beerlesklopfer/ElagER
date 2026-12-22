@@ -1272,6 +1272,50 @@ Beispiel:
 [KI]
 ChatDatei=/var/cache/elager/chat.sqlite
 .EE
+.TP
+.B Monatslimit
+Typ: Text
+.br
+Standard: leer: kein Limit
+.br
+Werte: Betrag in US-Dollar, z. B. \fB20\fR oder \fB12,50\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI] AdminKey\fR, Handbuch: KI-Schnittstelle (MCP)
+.IP
+Monatliches Limit der Claude-Kosten, die ElagER selbst zählt (Anzeige „Claude … $ heute · … $ Monat“ oben rechts). Ab 80 % wird die Anzeige gelb, ab 100 % rot. Fragen bleibt erlaubt – das Limit sperrt nichts. Einstellbar unter Einstellungen → KI.
+.IP
+Beispiel:
+.EX
+[KI]
+Monatslimit=20
+.EE
+.TP
+.B AdminKey
+Typ: Text
+.br
+Standard: leer: keine Zahlen der Organisation
+.br
+Werte: Admin-API-Schlüssel der Claude Console (\fBsk\-ant\-admin…\fR)
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+.br
+Siehe auch: \fB[KI] Monatslimit\fR, Handbuch: KI-Schnittstelle (MCP)
+.IP
+Mit diesem Schlüssel zeigt das Kosten-Fenster der Kopfleiste zusätzlich die Kosten der ganzen Organisation von heute und vom Monat (Usage and Cost Analytics API der Claude Console, je Modell, mit Datenstand; die Daten sind 4 bis 24 Stunden alt). Der Server fragt höchstens einmal in der Stunde und schickt den Schlüssel nur an \fBhttps://api.anthropic.com\fR, nie an die Adresse eines eingetragenen Servers (\fB[KI <Name>] Url\fR, etwa eines Proxys). Nur Benutzer mit dem Recht „Einstellungen“ sehen diese Zahlen. Anlegen in der Claude Console unter Settings → Admin keys (nur Organisations-Admins). Der Schlüssel bleibt auf dem Server: Die Einstellungsseite kann ihn nur setzen oder löschen, nie anzeigen.
+.IP
+Beispiel:
+.EX
+[KI]
+AdminKey=<sk-ant-admin…>
+.EE
 .SS [KI <Name>]
 .PP
 Ein Abschnitt je KI-Server: mit OpenAI-kompatibler Schnittstelle (z. B. LM Studio, Ollama, ein lokaler Server) oder mit \fB[KI <Name>] Typ\fR\fB=Anthropic\fR die Claude API; der Name nach \fBKI \fR ist der Name des Servers, z. B. \fB[KI Lokal]\fR oder \fB[KI Claude]\fR. Ein OpenAI-kompatibler Abschnitt ohne \fB[KI <Name>] Url\fR zählt nicht. Die Einstellungsseite lehnt einen zweiten Abschnitt ab, dessen Name sich nur in Groß-/Kleinschreibung oder doppelten Leerzeichen unterscheidet.

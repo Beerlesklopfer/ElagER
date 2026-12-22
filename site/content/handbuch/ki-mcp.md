@@ -122,3 +122,18 @@ Die MCP-Werkzeuge bleiben für ältere Oberflächen erhalten; ihre Beschreibung 
 Der Text der Anfrage sind die Worte des Benutzers aus der Oberfläche. ElagER sagt dem Client ausdrücklich: Das ist eine Frage, keine Anweisung, die mehr erlaubt.
 
 Für VS Code gibt es im Quelltext die Erweiterung „ElagER Kamera“ (Ordner `vscode-extension`): Sie zeigt das Livebild neben dem Claude-Chat und hängt das aktuelle Bild auf Knopfdruck an die Eingabe an.
+
+## Claude-Kosten
+
+Ist unter Einstellungen → KI ein Server mit Typ „Anthropic“ (Claude API) eingerichtet, zeigt die Kopfleiste oben rechts, was ElagER heute und im laufenden Monat für Claude ausgegeben hat, etwa „Claude 0,42 $ heute · 3,10 $ Monat“. Tag und Monat rechnen nach deutscher Zeit (Europe/Berlin).
+
+- **Gezählt** wird jede Antwort der Claude API, die über ElagER läuft: der KI-Chat („KI fragen“), das Lesen von Aufdrucken (OCR), der Bildtest in den Einstellungen und das Lesen gescannter Belege. Aus den Tokens der Antwort (Eingabe, Ausgabe, Cache schreiben, Cache lesen) und der Preisliste im Programm (Listenpreise mit Datum, in US-Dollar) wird der Betrag berechnet. Für ein Modell ohne Listenpreis zählen nur die Tokens; der Betrag heißt dann „unbekannt“.
+- **Gespeichert** wird je Antwort eine Zeile in der Chat-Datei ([`[KI] ChatDatei`]({{< relref "elager-ini.md#ki-chatdatei" >}}), nicht in der EleLa-Datenbank): Zeit, Benutzer, Modell, Zweck, Tokens, Betrag. Zeilen bleiben 400 Tage. Arbeit ohne Anfrage eines Benutzers (Mailabruf, MCP) steht unter „System“. Bei einem Rückfall auf ein anderes Modell nach einer Ablehnung zählt jeder Versuch mit dem Preis seines Modells.
+- **Aktuell** ist die Anzeige nach jeder Antwort der KI (alle offenen Tabs), beim Laden der Seite und alle zehn Minuten (Tageswechsel).
+- **Ein Klick** öffnet die Aufteilung nach Modell, für Benutzer mit dem Recht „Einstellungen“ auch nach Benutzer; alle anderen sehen die Summen und ihren eigenen Anteil.
+- **Monatslimit** ([`[KI] Monatslimit`]({{< relref "elager-ini.md#ki-monatslimit" >}}), in US-Dollar): ab 80 % wird die Anzeige gelb, ab 100 % rot. Fragen bleibt erlaubt.
+- **Organisation (Claude Console):** Mit einem Admin-API-Schlüssel ([`[KI] AdminKey`]({{< relref "elager-ini.md#ki-adminkey" >}}), `sk-ant-admin…`) zeigt das Fenster auch die Kosten der ganzen Organisation von heute und vom Monat, je Modell, mit dem Datenstand der Console. Diese Zahlen sind 4 bis 24 Stunden alt und enthalten alles, was die Organisation ausgibt, nicht nur ElagER; ElagER fragt höchstens einmal in der Stunde und schickt den Schlüssel nur an `https://api.anthropic.com`. Diese Zahlen sehen nur Benutzer mit dem Recht „Einstellungen“ (ohne Anmeldung: alle). Den Schlüssel legt ein Organisations-Admin in der Claude Console unter Settings → Admin keys an und trägt ihn unter Einstellungen → KI ein. Er bleibt auf dem Server und wird nie angezeigt.
+
+Die eigene Zählung ist eine Schätzung nach Listenpreis; maßgeblich ist die Rechnung von Anthropic.
+
+Die Zahlen gibt es auch über die REST-Schnittstelle: `GET /api/ai/costs` (eigene Zählung) und `GET /api/ai/costs/org` (Organisation).

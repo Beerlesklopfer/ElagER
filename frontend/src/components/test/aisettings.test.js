@@ -93,3 +93,22 @@ test('the same file delivered again keeps unsaved edits, a changed file is loade
     assert.deepEqual(ui.errors, []);
   } finally { ui.done(); }
 });
+
+test('Claude costs: the Admin API key stays write-only, the monthly limit is checked', async () => {
+  const ui = setup(fileOf('fp1', [{ section: 'KI', key: 'AdminKey', value: '', set: true }, { section: 'KI', key: 'Monatslimit', value: '20' }]));
+  try {
+    const key = document.querySelector('input[id$="-admin-key"]');
+    const limit = document.querySelector('input[id$="-cost-limit"]');
+    assert.equal(key.type, 'password');
+    assert.equal(key.value, '', 'a stored key is never filled in');
+    assert.equal(key.placeholder, en['aiset.key_set']);
+    assert.equal(limit.value, '20');
+    assert.equal(ui.props.dirty, 0);
+    ui.run(() => { limit.value = '12,50'; limit.dispatchEvent(new window.Event('input', { bubbles: true })); });
+    assert.ok(ui.props.dirty > 0, 'a new limit is an unsaved change');
+    assert.equal(document.body.textContent.includes(en['aiset.cost_limit_err']), false);
+    ui.run(() => { limit.value = 'viel'; limit.dispatchEvent(new window.Event('input', { bubbles: true })); });
+    assert.ok(document.body.textContent.includes(en['aiset.cost_limit_err']));
+    assert.deepEqual(ui.errors, []);
+  } finally { ui.done(); }
+});

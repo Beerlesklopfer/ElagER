@@ -796,6 +796,12 @@ impl Db {
     pub fn subscribe_changes(&self) -> changes::Receiver {
         self.changes.subscribe()
     }
+
+    /// Tells the open GUIs that something outside the database changed (`kind`,
+    /// e.g. the Claude cost rows of the chat file): names only, never data.
+    pub fn announce(&self, kind: &'static str, table: &str) {
+        changes::send(&self.changes, vec![changes::Change { kind, table: table.to_string(), id: None }]);
+    }
 }
 
 fn prepare_sql(backend: Backend, sql: &str) -> String {

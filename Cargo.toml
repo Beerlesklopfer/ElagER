@@ -96,8 +96,9 @@ ammonia = "4"
 roxmltree = "0.21"
 # AI chat over the Claude API (Anthropic Messages API, [KI <Name>] Typ=Anthropic);
 # official SDK, Apache-2.0. No reqwest/TLS of its own: requests go through
-# src/httpc.rs (hyper, rustls with ring, Mozilla roots) as an SDK transport
-anthropic = { version = "0.3", default-features = false, features = ["rt-tokio"] }
+# src/httpc.rs (hyper, rustls with ring, Mozilla roots) as an SDK transport;
+# "admin": the organization's cost report of the Claude Console (aichat::costs)
+anthropic = { version = "0.3", default-features = false, features = ["rt-tokio", "admin"] }
 # Inventory list as XLSX (/api/stock/value.xlsx); MIT OR Apache-2.0, only zip as dependency
 rust_xlsxwriter = { version = "0.107", default-features = false }
 
@@ -133,7 +134,7 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 # tests draw the codes they read
 rxing = { version = "0.9", default-features = false, features = ["encoders"] }
 # the SDK's test doubles (MockHttpClient)
-anthropic = { version = "0.3", default-features = false, features = ["rt-tokio", "test-util"] }
+anthropic = { version = "0.3", default-features = false, features = ["rt-tokio", "admin", "test-util"] }
 
 # icon and version info of elager.exe (build.rs, Windows builds only)
 [target.'cfg(windows)'.build-dependencies]

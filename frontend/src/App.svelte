@@ -14,6 +14,7 @@
   import { remote, startRemote, stopRemote, report } from './lib/remote.svelte.js';
   import { camera, onCameraChange, resumeCameras, stopCameras, releasePictures } from './lib/camera.svelte.js';
   import CameraDialog from './components/CameraDialog.svelte';
+  import ClaudeCost from './components/ClaudeCost.svelte';
   import ConfirmHost from './components/ConfirmHost.svelte';
   import Login from './components/Login.svelte';
   import { auth, can, loadMe, loggedIn, loginName, logout } from './lib/auth.svelte.js';
@@ -191,6 +192,8 @@
     <header class="top">
       <GlobalSearch />
       <div class="who">
+        <!-- what ElagER spent on Claude today and this month (only with a Claude server) -->
+        <ClaudeCost />
         {#if app.info?.readonly}<span class="chip warn">{t('common.readonly')}</span>{/if}
         {#if remote.connected}<span class="chip" class:copper={remote.active} title={t('remote.chip_hint')}>{remote.active ? t('remote.chip_active') : t('remote.chip')}</span>{/if}
         {#if loggedIn()}

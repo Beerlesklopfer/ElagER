@@ -673,6 +673,10 @@ pub const ELAGER: &[Param] = &[
     pe("KI", "BelegeKontext", Kind::Int { min: 4096, max: 1048576 }, ""),
     // chat history of the camera chat (crate::aichat::store): days kept; its file ([KI] ChatDatei) only in the file
     pe("KI", "ChatTage", Kind::Int { min: 1, max: 3650 }, ""),
+    // Claude costs (crate::aichat::costs): monthly limit in USD (header yellow/red, no block) and
+    // the Admin API key of the Claude Console (organization's cost; never shown)
+    pe("KI", "Monatslimit", TEXT, ""),
+    pe("KI", "AdminKey", SECRET, ""),
 ];
 
 /// Section of an AI chat endpoint (`[KI <name>]`): its name.
