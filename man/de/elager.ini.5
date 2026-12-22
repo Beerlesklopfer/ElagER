@@ -1274,7 +1274,7 @@ ChatDatei=/var/cache/elager/chat.sqlite
 .EE
 .TP
 .B Monatslimit
-Typ: ganze Zahl
+Typ: Text
 .br
 Standard: leer: kein Limit
 .br
@@ -1309,7 +1309,7 @@ Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
 .br
 Siehe auch: \fB[KI] Monatslimit\fR, Handbuch: KI-Schnittstelle (MCP)
 .IP
-Mit diesem Schlüssel zeigt das Kosten-Fenster der Kopfleiste zusätzlich die Kosten der ganzen Organisation von heute und vom Monat (Usage and Cost Analytics API der Claude Console, je Modell, mit Datenstand; die Daten sind 4 bis 24 Stunden alt). Der Server fragt höchstens einmal in der Stunde, an die Adresse des ersten Claude-Servers (\fB[KI <Name>] Url\fR, sonst \fBhttps://api.anthropic.com\fR). Anlegen in der Claude Console unter Settings → Admin keys (nur Organisations-Admins). Der Schlüssel bleibt auf dem Server: Die Einstellungsseite kann ihn nur setzen oder löschen, nie anzeigen.
+Mit diesem Schlüssel zeigt das Kosten-Fenster der Kopfleiste zusätzlich die Kosten der ganzen Organisation von heute und vom Monat (Usage and Cost Analytics API der Claude Console, je Modell, mit Datenstand; die Daten sind 4 bis 24 Stunden alt). Der Server fragt höchstens einmal in der Stunde und schickt den Schlüssel nur an \fBhttps://api.anthropic.com\fR, nie an die Adresse eines eingetragenen Servers (\fB[KI <Name>] Url\fR, etwa eines Proxys). Nur Benutzer mit dem Recht „Einstellungen“ sehen diese Zahlen. Anlegen in der Claude Console unter Settings → Admin keys (nur Organisations-Admins). Der Schlüssel bleibt auf dem Server: Die Einstellungsseite kann ihn nur setzen oder löschen, nie anzeigen.
 .IP
 Beispiel:
 .EX

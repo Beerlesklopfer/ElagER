@@ -64,7 +64,7 @@ Diese Seite beschreibt jeden Abschnitt und jeden Schlüssel der `elager.ini`. Di
 | `[KI]` | [`BelegeKontext`](#ki-belegekontext) | ganze Zahl | `32768` | elager | sofort |
 | `[KI]` | [`ChatTage`](#ki-chattage) | ganze Zahl | `30` | elager | sofort |
 | `[KI]` | [`ChatDatei`](#ki-chatdatei) | Datei | – | elager | Neustart |
-| `[KI]` | [`Monatslimit`](#ki-monatslimit) | ganze Zahl | – | elager | sofort |
+| `[KI]` | [`Monatslimit`](#ki-monatslimit) | Text | – | elager | sofort |
 | `[KI]` | [`AdminKey`](#ki-adminkey) | Text, geheim | – | elager | sofort |
 | `[KI <Name>]` | [`Typ`](#ki-name-typ) | Auswahl | – | elager | sofort |
 | `[KI <Name>]` | [`Url`](#ki-name-url) | URL | – | elager | sofort |
@@ -1053,7 +1053,7 @@ ChatDatei=/var/cache/elager/chat.sqlite
 
 ### `Monatslimit` {#ki-monatslimit}
 
-- **Typ:** ganze Zahl
+- **Typ:** Text
 - **Standard:** leer: kein Limit
 - **Werte:** Betrag in US-Dollar, z. B. `20` oder `12,50`
 - **Liest:** `elager` (Server und seine Befehle)
@@ -1077,7 +1077,7 @@ Monatslimit=20
 - **Geheimnis:** ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
 - **Siehe auch:** [`[KI] Monatslimit`](#ki-monatslimit), Handbuch: [KI-Schnittstelle (MCP)]({{< relref "ki-mcp.md#claude-kosten" >}})
 
-Mit diesem Schlüssel zeigt das Kosten-Fenster der Kopfleiste zusätzlich die Kosten der ganzen Organisation von heute und vom Monat (Usage and Cost Analytics API der Claude Console, je Modell, mit Datenstand; die Daten sind 4 bis 24 Stunden alt). Der Server fragt höchstens einmal in der Stunde, an die Adresse des ersten Claude-Servers ([`[KI <Name>] Url`](#ki-name-url), sonst `https://api.anthropic.com`). Anlegen in der Claude Console unter Settings → Admin keys (nur Organisations-Admins). Der Schlüssel bleibt auf dem Server: Die Einstellungsseite kann ihn nur setzen oder löschen, nie anzeigen.
+Mit diesem Schlüssel zeigt das Kosten-Fenster der Kopfleiste zusätzlich die Kosten der ganzen Organisation von heute und vom Monat (Usage and Cost Analytics API der Claude Console, je Modell, mit Datenstand; die Daten sind 4 bis 24 Stunden alt). Der Server fragt höchstens einmal in der Stunde und schickt den Schlüssel nur an `https://api.anthropic.com`, nie an die Adresse eines eingetragenen Servers ([`[KI <Name>] Url`](#ki-name-url), etwa eines Proxys). Nur Benutzer mit dem Recht „Einstellungen“ sehen diese Zahlen. Anlegen in der Claude Console unter Settings → Admin keys (nur Organisations-Admins). Der Schlüssel bleibt auf dem Server: Die Einstellungsseite kann ihn nur setzen oder löschen, nie anzeigen.
 
 ```ini
 [KI]

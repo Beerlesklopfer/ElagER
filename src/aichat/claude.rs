@@ -301,7 +301,7 @@ pub(super) async fn model_turn(st: &Shared, ini: &ElagerIni, ep: &Endpoint, mode
             params = params.tool_choice(BetaToolChoice::None(BetaToolChoiceNone::new()));
         }
         let mut reply = c.beta().messages().create(&params).await.map_err(|e| call_error(ep, e))?;
-        super::costs::note(&reply, "chat").await;
+        super::costs::note(&reply.model, &reply.usage, "chat").await;
         if let Some(s) = served_by(&reply, model) {
             let n = format!("Antwort vom Ersatzmodell „{s}“ (Claude-Rückfall nach einer Ablehnung durch „{model}“).");
             if !notes.contains(&n) {
@@ -398,7 +398,7 @@ pub(crate) async fn ask_once(ep: &Endpoint, model: &str, prompt: &str, images: &
     }
     let params = base_params(ep, model, vec![json!({"role": "user", "content": content})], false)?;
     let reply = c.beta().messages().create(&params).await.map_err(|e| anyhow!(masked(format!("{e}"), ep.key.as_deref())))?;
-    super::costs::note(&reply, purpose).await;
+    super::costs::note(&reply.model, &reply.usage, purpose).await;
     match reply.stop_reason {
         Some(BetaStopReason::Refusal) => bail!(refusal_text(ep, model, &reply)),
         Some(BetaStopReason::MaxTokens) => Ok(Answer { text: text_of(&reply), cut: true }),

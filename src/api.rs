@@ -428,6 +428,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
             // the export log of the inventory list: who downloaded what
             ["stock", "value", "exports"] => Some(Einstellungen),
             ["users", ..] | ["roles", ..] => Some(Benutzer),
+            // the organization's whole Claude spending (Claude Console, Admin API key)
+            ["ai", "costs", "org"] => Some(Einstellungen),
             _ => None,
         });
     }
@@ -8266,6 +8268,9 @@ mod login_tests {
         assert!(!sees_all_costs(&session(vec![Right::Bestand])));
         assert!(sees_all_costs(&session(vec![Right::Einstellungen])));
         assert!(sees_all_costs(&Access::Local) && sees_all_costs(&Access::Token));
+        // the organization's figures need `einstellungen`, the own count only a login
+        assert_eq!(route_right(&axum::http::Method::GET, "/ai/costs/org"), Some(Right::Einstellungen));
+        assert_eq!(route_right(&axum::http::Method::GET, "/ai/costs"), None);
         let dir = tempfile::tempdir().unwrap();
         let ini = dir.path().join("ElageR.ini");
         std::fs::write(&ini, format!("[KI]\nAdminKey=sk-ant-admin-geheim\nMonatslimit=10\nChatDatei={}\n[KI Claude]\nTyp=Anthropic\nUrl=http://127.0.0.1:9\nApiKey=sk-ant-api-geheim\nModell1=claude-opus-5-5\n", dir.path().join("chat.sqlite").display())).unwrap();

@@ -22,11 +22,14 @@
   }
   $effect(() => { load(); });
   $effect(() => watchChanges(['ai_cost'], load, { delay: 500 }));
+  // a new day or month (Europe/Berlin) shows without an answer too
+  $effect(() => { const id = setInterval(load, 10 * 60 * 1000); return () => clearInterval(id); });
 
   function show() {
     open = true;
     load();
-    if (!s?.admin_key) { org = null; return; }
+    // the organization's figures: only for those who see the split per user (right einstellungen)
+    if (!s?.admin_key || !s?.by_user) { org = null; return; }
     orgBusy = true;
     api.get('/ai/costs/org').then((r) => { org = r; }).catch((e) => { org = { available: true, error: e.message }; }).finally(() => { orgBusy = false; });
   }
@@ -79,6 +82,7 @@
       {/if}
       <p class="hint">{t('cost.estimate', { date: s.price_list })}</p>
 
+      {#if s.by_user}
       <h4>{t('cost.org')}</h4>
       {#if !s.admin_key}
         <p class="hint">{t('cost.org_no_key')}</p>
@@ -100,6 +104,7 @@
           </table>
         {/if}
         <p class="hint">{t('cost.org_hint')}</p>
+      {/if}
       {/if}
     </div>
     {#snippet actions()}

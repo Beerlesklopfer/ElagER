@@ -23,7 +23,8 @@
 //! * `[KI] AdminKey` (an Admin API key `sk-ant-admin…`, a secret like
 //!   `ApiKey`): the organization's cost of today and of the month from the
 //!   Usage and Cost Analytics API (`GET /v1/organizations/analytics/cost`,
-//!   beta, through the SDK), by model, cached for [`ORG_CACHE`]. Its data is
+//!   beta, through the SDK, only to `https://api.anthropic.com`), by model,
+//!   cached for [`ORG_CACHE`] (and per day). Its data is
 //!   4 to 24 hours old (`data_refreshed_at`). The key never leaves the server.
 //! * Rows older than [`KEEP_DAYS`] go with the chat history's daily purge.
 
@@ -98,6 +99,8 @@ pub const PRICES: &[Listed] = &[
     Listed { id: "claude-mythos-5", price: pr(10.0, 50.0, 1.0, 12.5, 20.0), long: None },
     Listed { id: "claude-opus-5", price: pr(5.0, 25.0, 0.50, 6.25, 10.0), long: None },
     Listed { id: "claude-sonnet-5", price: pr(2.0, 10.0, 0.20, 2.5, 4.0), long: None },
+    // a fallback target of the server-side refusal fallbacks (Opus 5 is priced like it)
+    Listed { id: "claude-opus-4-8", price: pr(5.0, 25.0, 0.50, 6.25, 10.0), long: None },
 ];
 
 /// The list entry of `model`: its id, or its id with a date (`claude-opus-5-5-20261201`).
@@ -230,20 +233,50 @@ fn warn_unknown(model: &str) {
     }
 }
 
-/// One answer of the Claude API (its `model` and `usage` as the reply serializes
-/// them): counted for the request's owner. A failure is only logged.
-pub async fn note(reply: &impl Serialize, purpose: &str) {
-    let Some((owner, st)) = current() else { return };
-    let v = serde_json::to_value(reply).unwrap_or(J::Null);
-    let model = v["model"].as_str().unwrap_or("").to_string();
-    let usage = Usage::from_json(&v["usage"]);
-    let usd = cost_usd(&model, &usage);
-    if usd.is_none() {
-        warn_unknown(&model);
+/// The attempts of one answer: (model, tokens). With a server-side refusal
+/// fallback `usage.iterations` is the per-attempt record (each attempt at its
+/// own model's price, the refused one included); without it the top-level
+/// `usage` with the reply's `model`.
+pub fn attempts(model: &str, usage: &J) -> Vec<(String, Usage)> {
+    let its: Vec<(String, Usage)> = usage["iterations"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|i| i.is_object())
+                .map(|i| (i["model"].as_str().filter(|m| !m.trim().is_empty()).unwrap_or(model).to_string(), Usage::from_json(i)))
+                .collect()
+        })
+        .unwrap_or_default();
+    if its.is_empty() {
+        vec![(model.to_string(), Usage::from_json(usage))]
+    } else {
+        its
     }
+}
+
+/// One answer of the Claude API (the reply's `model` and `usage`): counted for
+/// the request's owner, one row per attempt ([`attempts`]). A failure is only logged.
+pub async fn note(model: &impl Serialize, usage: &impl Serialize, purpose: &str) {
+    let Some((owner, st)) = current() else { return };
+    let model = serde_json::to_value(model).ok().and_then(|m| m.as_str().map(str::to_string)).unwrap_or_default();
+    let usage = serde_json::to_value(usage).unwrap_or(J::Null);
+    let rows: Vec<(String, Usage, Option<f64>)> = attempts(&model, &usage)
+        .into_iter()
+        .map(|(m, u)| {
+            let usd = cost_usd(&m, &u);
+            if usd.is_none() {
+                warn_unknown(&m);
+            }
+            (m, u, usd)
+        })
+        .collect();
     let r = async {
         let pool = st.chats.pool(&st).await?;
-        record(&pool, Utc::now().timestamp(), &owner, &model, purpose, &usage, usd).await
+        let at = Utc::now().timestamp();
+        for (m, u, usd) in &rows {
+            record(&pool, at, &owner, m, purpose, u, *usd).await?;
+        }
+        anyhow::Ok(())
     }
     .await;
     match r {
@@ -473,27 +506,29 @@ fn ident(url: &str, key: &str) -> String {
     h.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-/// The address and CA to ask: those of the first Claude server (default `https://api.anthropic.com`).
-fn console_of(ini: &ElagerIni) -> (String, Option<std::path::PathBuf>) {
-    super::endpoints(ini)
-        .into_iter()
-        .find(|e| e.typ == super::ApiKind::Anthropic)
-        .map(|e| (e.url, e.ca))
-        .unwrap_or_else(|| (super::claude::DEFAULT_URL.to_string(), None))
-}
+/// Serializes the Console requests: tabs opening the panel at once share one answer.
+static ORG_FETCH: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 
 /// The organization's figures (cached [`ORG_CACHE`], a failure [`ORG_ERROR_CACHE`]).
+/// The Admin API key only goes to the Claude API itself ([`super::claude::DEFAULT_URL`]),
+/// never to the address of a configured server (that may be a proxy).
 pub async fn org(ini: &ElagerIni) -> Org {
+    org_at(ini, super::claude::DEFAULT_URL).await
+}
+
+async fn org_at(ini: &ElagerIni, url: &str) -> Org {
     let Some(key) = admin_key(ini) else { return Org::default() };
-    let (url, ca) = console_of(ini);
-    let id = ident(&url, &key);
+    let _one = ORG_FETCH.lock().await;
+    let now = Utc::now();
+    // a new day (Berlin) or another key asks again
+    let id = format!("{}:{}", ident(url, &key), periods(now).0);
     if let Some(c) = ORG.lock().ok().and_then(|g| g.as_ref().filter(|c| c.ident == id).map(|c| (c.at, c.org.clone()))) {
         let keep = if c.1.error.is_some() { ORG_ERROR_CACHE } else { ORG_CACHE };
         if c.0.elapsed() < keep {
             return c.1;
         }
     }
-    let mut o = match fetch_org(&url, &key, ca, Utc::now()).await {
+    let mut o = match fetch_org(url, &key, None, now).await {
         Ok(o) => o,
         Err(e) => Org { error: Some(super::masked(format!("Claude Console nicht abrufbar: {e:#}"), Some(&key))), ..Default::default() },
     };
@@ -541,8 +576,11 @@ async fn cost_by_model(c: &anthropic::Client, from: i64) -> Result<(BTreeMap<Str
 pub async fn fetch_org(url: &str, key: &str, ca: Option<std::path::PathBuf>, now: DateTime<Utc>) -> Result<Org> {
     let c = super::claude::client_for(url, key, ca, ORG_TIMEOUT)?;
     let (today_from, month_from) = periods(now);
-    let (month, refreshed) = cost_by_model(&c, month_from).await?;
-    let (today, _) = cost_by_model(&c, today_from).await?;
+    // without a bucket width the Console rounds both ends down to the hour: a range
+    // younger than an hour is empty, not asked (0 so far)
+    let young = |from: i64| now.timestamp() - from < 3600;
+    let (month, refreshed) = if young(month_from) { (BTreeMap::new(), None) } else { cost_by_model(&c, month_from).await? };
+    let (today, _) = if young(today_from) { (BTreeMap::new(), None) } else { cost_by_model(&c, today_from).await? };
     let mut by_model: Vec<OrgLine> = month.iter().map(|(m, v)| OrgLine { name: m.clone(), month: *v, today: today.get(m).copied().unwrap_or(0.0) }).collect();
     for (m, v) in &today {
         if !month.contains_key(m) {
@@ -611,6 +649,24 @@ mod tests {
         assert_eq!((u.write_5m, u.write_1h), (300, 0), "a split that does not add up is not trusted");
         assert_eq!(Usage::from_json(&J::Null), Usage::default());
         assert_eq!(Usage::from_json(&json!({"input_tokens": -3})).input, 0);
+    }
+
+    #[test]
+    fn a_fallback_counts_every_attempt_at_its_own_price() {
+        let u = json!({"input_tokens": 100, "output_tokens": 50, "iterations": [
+            {"type": "message", "model": "claude-opus-5-5", "input_tokens": 100, "output_tokens": 20},
+            {"type": "fallback_message", "model": "claude-opus-4-8", "input_tokens": 100, "output_tokens": 50}
+        ]});
+        let a = attempts("claude-opus-4-8", &u);
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0].0, "claude-opus-5-5");
+        assert_eq!(a[0].1.output, 20);
+        assert!(close(cost_usd(&a[1].0, &a[1].1).unwrap(), (100.0 * 5.0 + 50.0 * 25.0) / 1e6));
+        // without iterations: the top-level usage with the reply's model
+        let a = attempts("claude-sonnet-5-5", &json!({"input_tokens": 7, "output_tokens": 3}));
+        assert_eq!(a, vec![("claude-sonnet-5-5".to_string(), Usage { input: 7, output: 3, ..Default::default() })]);
+        // an iteration without a model is the reply's
+        assert_eq!(attempts("m", &json!({"iterations": [{"input_tokens": 1}]}))[0].0, "m");
     }
 
     #[test]
@@ -771,7 +827,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         clear_org_cache();
         let i = ini(&format!("[KI]\nAdminKey=sk-ant-admin-geheim\n[KI Claude]\nTyp=Anthropic\nUrl=http://127.0.0.1:{port}\nApiKey=k\nModell1=claude-opus-5-5\n"));
-        let o = org(&i).await;
+        let o = org_at(&i, &format!("http://127.0.0.1:{port}")).await;
         let shown = serde_json::to_string(&o).unwrap();
         assert!(o.available && o.error.is_some(), "{shown}");
         assert!(!shown.contains("sk-ant-admin-geheim"), "{shown}");

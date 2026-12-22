@@ -1419,7 +1419,7 @@ Own SQLite file with the history of the AI chat in the camera window – not the
 [[key]]
 section = "KI"
 key = "Monatslimit"
-type = "number"
+type = "text"
 default = ""
 default_de = "leer: kein Limit"
 default_en = "empty: no limit"
@@ -1451,10 +1451,10 @@ secret = true
 see_also = ["KI:Monatslimit", "page:ki-mcp.md#claude-kosten"]
 example = "AdminKey=<sk-ant-admin…>"
 text_de = '''
-Mit diesem Schlüssel zeigt das Kosten-Fenster der Kopfleiste zusätzlich die Kosten der ganzen Organisation von heute und vom Monat (Usage and Cost Analytics API der Claude Console, je Modell, mit Datenstand; die Daten sind 4 bis 24 Stunden alt). Der Server fragt höchstens einmal in der Stunde, an die Adresse des ersten Claude-Servers ([[KI <Name>:Url]], sonst `https://api.anthropic.com`). Anlegen in der Claude Console unter Settings → Admin keys (nur Organisations-Admins). Der Schlüssel bleibt auf dem Server: Die Einstellungsseite kann ihn nur setzen oder löschen, nie anzeigen.
+Mit diesem Schlüssel zeigt das Kosten-Fenster der Kopfleiste zusätzlich die Kosten der ganzen Organisation von heute und vom Monat (Usage and Cost Analytics API der Claude Console, je Modell, mit Datenstand; die Daten sind 4 bis 24 Stunden alt). Der Server fragt höchstens einmal in der Stunde und schickt den Schlüssel nur an `https://api.anthropic.com`, nie an die Adresse eines eingetragenen Servers ([[KI <Name>:Url]], etwa eines Proxys). Nur Benutzer mit dem Recht „Einstellungen“ sehen diese Zahlen. Anlegen in der Claude Console unter Settings → Admin keys (nur Organisations-Admins). Der Schlüssel bleibt auf dem Server: Die Einstellungsseite kann ihn nur setzen oder löschen, nie anzeigen.
 '''
 text_en = '''
-With this key the cost window of the header also shows the cost of the whole organization today and in the month (Usage and Cost Analytics API of the Claude Console, by model, with the data's time; the data is 4 to 24 hours old). The server asks at most once an hour, at the address of the first Claude server ([[KI <Name>:Url]], else `https://api.anthropic.com`). Create it in the Claude Console under Settings → Admin keys (organization admins only). The key stays on the server: the settings page can only set or delete it, never show it.
+With this key the cost window of the header also shows the cost of the whole organization today and in the month (Usage and Cost Analytics API of the Claude Console, by model, with the data's time; the data is 4 to 24 hours old). The server asks at most once an hour and sends the key only to `https://api.anthropic.com`, never to the address of a configured server ([[KI <Name>:Url]], e.g. a proxy). Only users with the right „Einstellungen“ see these figures. Create it in the Claude Console under Settings → Admin keys (organization admins only). The key stays on the server: the settings page can only set or delete it, never show it.
 '''
 
 # ---------------------------------------------------------------------------

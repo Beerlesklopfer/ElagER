@@ -825,9 +825,10 @@ async fn run(mut cli: Cli) -> Result<()> {
             // conversations purged now and once a day (`[KI] ChatTage`); only with the GUI
             if http.is_some() {
                 tokio::spawn(aichat::store::purge_loop(state.clone()));
-                // Claude answers without a request (mail fetch, MCP) are counted here too
-                aichat::costs::set_server(&state);
             }
+            // Claude answers without a request (mail fetch, MCP) are counted here too,
+            // with or without the GUI
+            aichat::costs::set_server(&state);
             // replies to project-related mails into the project folders (`[Mail] Antwortabruf`)
             if !state.db.readonly {
                 projectmail::spawn_poller(api::mail_ctx(&state));
