@@ -26,6 +26,19 @@ export function zipBlocked() {
   return null;
 }
 
+// The folder "Projektordner anlegen" would create (ordner_vorschlag from GET
+// /api/projects/{id}: set only for a top-level project without a folder and with
+// ProjektRoot configured), or null when the button is not offered
+export function folderSuggestion(d) {
+  if (d?.projekt?.handbuch?.trim()) return null;
+  return d?.ordner_vorschlag || null;
+}
+
+// "Projektordner anlegen": the server creates the empty default folder and links it
+export function createProjectFolder(projectId) {
+  return api.post(`/projects/${projectId}/folder`);
+}
+
 export function uploadProjectZip(projectId, file, { name = '', replaceLink = false, onProgress = null } = {}) {
   if (file.size > ZIP_MAX_MB * 1024 * 1024) return Promise.reject(new Error(t('projectzip.too_big', { mb: ZIP_MAX_MB })));
   const form = new FormData();

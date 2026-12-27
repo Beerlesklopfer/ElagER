@@ -802,6 +802,7 @@ pub fn router(state: Shared) -> Router {
         .merge(crate::projectwiki::http::routes())
         .route("/projects/{id}/parent", put(project_move))
         .route("/projects/{id}/photo", post(project_photo).layer(axum::extract::DefaultBodyLimit::max(domain::photos::MAX_BYTES + 64 * 1024)))
+        .route("/projects/{id}/folder", post(project_folder_create))
         .route(
             "/projects/{id}/folder-zip",
             post(project_folder_zip).layer(axum::extract::DefaultBodyLimit::max(domain::projectzip::UPLOAD_MAX as usize + 64 * 1024)),
@@ -3776,6 +3777,14 @@ async fn get_project(State(st): State<Shared>, headers: HeaderMap, Path(id): Pat
     // a ZIP upload goes into it, the GUI does not ask about replacing the link
     let h = v["projekt"]["handbuch"].as_str().unwrap_or_default().to_string();
     v["ordner_leer"] = json!(!h.trim().is_empty() && domain::projectzip::empty_root_folder(&st.files, &projects::placeholders(&st.db).await?, &h));
+    // no folder yet, top level, ProjektRoot set: the folder "Projektordner anlegen" would
+    // create (for the confirm dialog; the checks run on POST /api/projects/{id}/folder)
+    let top = v["projekt"]["id_id"].as_i64().unwrap_or(0) == 0 && v["projekt"]["id_id_version"].is_null();
+    let name = v["projekt"]["bezeichnung"].as_str().and_then(domain::projectzip::folder_name);
+    v["ordner_vorschlag"] = match (&st.files.project_root, name) {
+        (Some(root), Some(n)) if h.trim().is_empty() && top => json!(root.join(n).display().to_string()),
+        _ => J::Null,
+    };
     Ok(Json(v))
 }
 
@@ -5726,6 +5735,17 @@ impl Drop for ZipTemp {
             let _ = std::fs::remove_file(p);
         }
     }
+}
+
+/// "Projektordner anlegen" (right `projekte`, like the ZIP upload): the default
+/// folder below the project root for an existing top-level project without a folder,
+/// with the rules of a new project; 409 with the reason otherwise.
+async fn project_folder_create(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>) -> R<J> {
+    // writes onto the server: locally, with the token or with the right, never open in the network
+    server_tools_allowed(&st, &access, &[crate::auth::Right::Projekte])?;
+    let handbuch = domain::projectzip::create_later_folder(&st.db, &st.files, &a, id).await?;
+    let project = projects::detail(&st.db, id).await?;
+    Ok(Json(json!({"project": project, "handbuch": handbuch})))
 }
 
 /// A KiCad project folder as ZIP (multipart: `file`, optional `name`, `replace_link`):
@@ -7717,6 +7737,105 @@ mod login_tests {
         assert_eq!(r.status, 200, "{}", r.body);
         assert!(r.json()["id"].as_i64().is_some());
         assert!(r.json()["hinweis"].as_str().unwrap_or_default().contains("keinen gültigen Ordnernamen"), "{}", r.body);
+    }
+
+    /// POST /api/projects/{id}/folder ("Projektordner anlegen"): an existing project
+    /// without folder gets the empty default folder (750, linked, detail updated); a
+    /// project with a folder, a sub-project, a taken name, a frozen project and a
+    /// server without ProjektRoot get 409 with the reason and nothing is created.
+    #[tokio::test]
+    async fn create_folder_later_over_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let docs = dir.path().join("docs");
+        std::fs::create_dir_all(docs.join("projekte")).unwrap();
+        let a = Actor::new("t");
+        // projects as they were before the default folder: none of them has a folder
+        let old = projects::create(&db, &a, crate::data! {"bezeichnung" => "Altprojekt"}).await.unwrap();
+        let sub = projects::create(&db, &a, crate::data! {"bezeichnung" => "Teil", "id_id" => old}).await.unwrap();
+        let taken = projects::create(&db, &a, crate::data! {"bezeichnung" => "Belegt"}).await.unwrap();
+        let frozen = projects::create(&db, &a, crate::data! {"bezeichnung" => "Fest"}).await.unwrap();
+        let rev = domain::revisions::NewRevision { version: "1.0".into(), revision: "A".into(), ohne_tag: true, ..Default::default() };
+        domain::revisions::release(&db, &a, frozen, &rev, None).await.unwrap();
+
+        // open network server (no token, no logins): writes onto the server are refused
+        let addr = serve(state(db.clone(), false, None)).await;
+        let r = http(addr, "POST", &format!("/api/projects/{old}/folder"), &[], "").await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.body.contains("ohne --token"), "{}", r.body);
+
+        // without ProjektRoot: 409, no suggestion in the detail
+        let addr = serve(state(db.clone(), true, None)).await;
+        let d = http(addr, "GET", &format!("/api/projects/{old}"), &[], "").await.json();
+        assert!(d["ordner_vorschlag"].is_null(), "{d}");
+        let r = http(addr, "POST", &format!("/api/projects/{old}/folder"), &[], "").await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.body.contains("ProjektRoot"), "{}", r.body);
+
+        let mut s = (*state(db.clone(), true, None)).clone();
+        s.files = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap().with_project_root(&docs.join("projekte"));
+        let st = Arc::new(s);
+        let addr = serve(st.clone()).await;
+        let root = st.files.project_root.clone().unwrap();
+        let post = |id: i64| async move { http(addr, "POST", &format!("/api/projects/{id}/folder"), &[], "").await };
+
+        // the detail names the folder for the confirm dialog
+        let d = http(addr, "GET", &format!("/api/projects/{old}"), &[], "").await.json();
+        assert_eq!(d["ordner_vorschlag"].as_str(), Some(root.join("Altprojekt").display().to_string().as_str()), "{d}");
+        let r = post(old).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(root.join("Altprojekt").is_dir());
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(root.join("Altprojekt")).unwrap().permissions()) & 0o777, 0o750);
+        assert!(r.json()["handbuch"].as_str().unwrap_or_default().ends_with("Altprojekt"), "{}", r.body);
+        assert!(r.json()["project"]["projekt"]["handbuch"].as_str().unwrap_or_default().ends_with("Altprojekt"), "{}", r.body);
+        let d = http(addr, "GET", &format!("/api/projects/{old}"), &[], "").await.json();
+        assert_eq!(d["ordner_leer"], json!(true), "{d}");
+        assert!(d["ordner_vorschlag"].is_null(), "{d}");
+
+        // now it has a folder: refused, nothing changes
+        let r = post(old).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.body.contains("schon einen Projektordner"), "{}", r.body);
+
+        // a sub-project gets none
+        let d = http(addr, "GET", &format!("/api/projects/{sub}"), &[], "").await.json();
+        assert!(d["ordner_vorschlag"].is_null(), "{d}");
+        let r = post(sub).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.body.contains("Unterprojekte"), "{}", r.body);
+        assert!(!root.join("Teil").exists());
+
+        // an existing folder of that name is never taken over
+        std::fs::create_dir(root.join("Belegt")).unwrap();
+        std::fs::write(root.join("Belegt/fremd.txt"), "x").unwrap();
+        let r = post(taken).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.body.contains("schon einen Ordner „Belegt“"), "{}", r.body);
+        let d = http(addr, "GET", &format!("/api/projects/{taken}"), &[], "").await.json();
+        assert!(d["projekt"]["handbuch"].as_str().unwrap_or_default().is_empty(), "{d}");
+
+        // a name another project links (here: stored, the folder itself is gone)
+        std::fs::remove_dir_all(root.join("Belegt")).unwrap();
+        projects::update(&db, &a, sub, crate::data! {"handbuch" => root.join("Belegt").display().to_string()}).await.unwrap();
+        let r = post(taken).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.body.contains("gehört schon zu Projekt „Teil“") && r.body.contains(&format!("(#{sub})")), "{}", r.body);
+        assert!(!root.join("Belegt").exists());
+
+        // in the trash: refused as the ZIP upload (404, restore first)
+        let gone = projects::create(&db, &a, crate::data! {"bezeichnung" => "Weg"}).await.unwrap();
+        domain::projecttrash::delete(&db, &st.files, &a, gone, false).await.unwrap();
+        let r = post(gone).await;
+        assert_eq!(r.status, 404, "{}", r.body);
+        assert!(r.body.contains("Papierkorb"), "{}", r.body);
+        assert!(!root.join("Weg").exists());
+
+        // frozen as a revision: as the ZIP upload
+        let r = post(frozen).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.body.contains("eingefroren"), "{}", r.body);
+        assert!(!root.join("Fest").exists());
     }
 
     /// Project folder as ZIP over REST: `lesen` gets 403, a write without Origin is

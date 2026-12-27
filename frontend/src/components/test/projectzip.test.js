@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { zipHasFolder } = await import('../../lib/projectzip.js');
+const { folderSuggestion, zipHasFolder } = await import('../../lib/projectzip.js');
 
 test('only a non-empty stored folder asks about replacing the link', () => {
   assert.equal(zipHasFolder({ projekt: { handbuch: '/srv/projekte/Mini' }, ordner_leer: false }), true);
@@ -14,4 +14,13 @@ test('only a non-empty stored folder asks about replacing the link', () => {
   assert.equal(zipHasFolder({ projekt: { handbuch: '  ' } }), false);
   assert.equal(zipHasFolder({ projekt: {} }), false);
   assert.equal(zipHasFolder(null), false);
+});
+
+test('"Projektordner anlegen" only for a project without folder and with a suggestion', () => {
+  assert.equal(folderSuggestion({ projekt: { handbuch: '' }, ordner_vorschlag: '/srv/projekte/Alt' }), '/srv/projekte/Alt');
+  assert.equal(folderSuggestion({ projekt: {}, ordner_vorschlag: '/srv/projekte/Alt' }), '/srv/projekte/Alt');
+  assert.equal(folderSuggestion({ projekt: { handbuch: '/srv/projekte/Alt' }, ordner_vorschlag: '/srv/projekte/Alt' }), null, 'has a folder');
+  assert.equal(folderSuggestion({ projekt: { handbuch: '' }, ordner_vorschlag: null }), null, 'sub-project or no ProjektRoot');
+  assert.equal(folderSuggestion({ projekt: { handbuch: '' } }), null, 'older server');
+  assert.equal(folderSuggestion(null), null);
 });
