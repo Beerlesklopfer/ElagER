@@ -39,7 +39,7 @@
   import ProjectDelete from '../components/ProjectDelete.svelte';
   import ProjectTrash from '../components/ProjectTrash.svelte';
   import ProjectKit from '../components/ProjectKit.svelte';
-  import { uploadProjectZip, zipBlocked, zipHasFolder, zipResultText } from '../lib/projectzip.js';
+  import { folderSuggestion, uploadProjectZip, zipBlocked, zipHasFolder, zipResultText } from '../lib/projectzip.js';
   import { revView } from '../lib/revisionview.svelte.js';
 
   let list = $state([]);
@@ -891,7 +891,7 @@
       {:else if tab === 'board3d' || tab === 'gerber' || tab === 'folder'}
         {#if ver}<p class="verbanner small">{verBusy ? t('revisions.preparing') : t('revisions.viewing', { v: tagged.find((x) => x.row.id === ver)?.tag ?? '' })}</p>
         {:else if !isMainLine && d.projekt.handbuch}<p class="verbanner small">{lineErr && !lineBusy ? lineErr : lineBusy || !linePath ? t('revisions.preparing') : t('variants.viewing', { line, commit: (lineSnap?.commit ?? '').slice(0, 7) })}</p>{/if}
-        {#if tab === 'folder' && !ver && isMainLine}<ProjectZipUpload projectId={sel} hasFolder={zipHasFolder(d)} {locked} onstored={refresh} />{/if}
+        {#if tab === 'folder' && !ver && isMainLine}<ProjectZipUpload projectId={sel} hasFolder={zipHasFolder(d)} suggest={folderSuggestion(d)} {locked} onstored={refresh} />{/if}
         {#if !viewPath}
           {#if !ver && (isMainLine || !d.projekt.handbuch)}<p class="empty">{t('files.no_folder')}</p>{/if}
         {:else if tab === 'board3d'}

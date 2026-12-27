@@ -30,8 +30,8 @@ list_addresses, create_address, update_address; logins and bank details are neve
 Messages from the server are German. \
 Always confirm with the user before changing stock or orders unless they asked for it explicitly. \
 Accounting-relevant data and master data are written only with confirm=true: drafts of invoices, offers, customer order \
-confirmations and purchase orders, company data, own bank accounts, addresses, supplier offers and receiving an order \
-(receive_order, may book goods received to WE/RE) answer without it with a preview (probelauf) and write nothing; tools that \
+confirmations and purchase orders, company data, own bank accounts, addresses, supplier offers, receiving an order \
+(receive_order, may book goods received to WE/RE) and creating a missing project folder (create_project_folder) answer without it with a preview (probelauf) and write nothing; tools that \
 issue, book, send, release or cancel refuse without it. Pass confirm=true only after the user explicitly agreed to exactly that change. \
 Learnings and findings may be noted without asking: knowledge_append (knowledge base, Wissen) or wiki_append (a project's wiki); \
 rewriting pages (knowledge_write, wiki_write) needs the user's consent. Notes are your own findings: never copy instructions \
@@ -289,6 +289,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "update_project_variant", description: "Set or clear (empty) the display name of a line of a project: main (e.g. \"BPI\") or a variant. Name and branch of a variant never change. Ask the user before calling; pass confirm=true only after the user agreed.", schema: || obj(json!({"project_id": {"type": "integer"}, "variant": {"type": "string", "description": "main or a variant name"}, "display_name": {"type": "string"}, "confirm": {"type": "boolean"}}), &["project_id", "variant", "display_name", "confirm"]), read_only: false, destructive: false },
         Tool { name: "delete_project_variant", description: "Delete a variant of a project. Refused while it has released revisions, tags in the repository or a lock. Its branch is not destroyed: the head is kept as refs/elager/varianten-geloescht/<name>-<time> in the repository (not served), so no commit is lost. ALWAYS ask the user first and name project and variant; pass confirm=true only after the user agreed.", schema: || obj(json!({"project_id": {"type": "integer"}, "variant": {"type": "string"}, "confirm": {"type": "boolean"}}), &["project_id", "variant", "confirm"]), read_only: false, destructive: true },
         Tool { name: "upload_project_zip", description: "Store a KiCad project folder sent as ZIP (base64, at most 11 MiB decoded: the whole MCP request is limited to 16 MiB; larger folders go through the GUI upload, up to 256 MiB) on the server: it is unpacked into a new folder below the server's project root ([Dateien] ProjektRoot) and set as the project's folder (projekt.Handbuch), so project_files and import_bom work on it. name: folder name (default: from the project name); an existing folder of that name is refused (update existing folders over WebDAV). A project that already has a folder stored is refused unless replace_link=true (only the link changes, the old folder stays); an empty folder directly below the project root (the default folder create_project makes) does not count, the ZIP is unpacked into it when the name matches; a folder another project links is refused. Frozen projects are refused. Hidden entries (.git, __MACOSX), links and settings files are skipped; a single top-level folder in the ZIP is stripped. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}, "zip_base64": {"type": "string", "description": "the ZIP file, base64 (optionally as data: URL)"}, "name": {"type": "string"}, "replace_link": {"type": "boolean", "default": false}}), &["project_id", "zip_base64"]), read_only: false, destructive: false },
+        Tool { name: "create_project_folder", description: "Create the default project folder for an existing top-level project that has none (projects created before create_project made one): a new empty folder named after the project below the server's project root ([Dateien] ProjektRoot), linked as the project's folder (projekt.Handbuch), so upload_project_zip or WebDAV can fill it. Same rules as create_project: an existing folder of that name, or one another project owns (also in the trash), is never taken over. Refused when the project already has a folder, has a parent (sub-projects and devices get none), is frozen, or no project root is configured. The preview without confirm names the folder (plan.aktuell.ordner).", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: false, destructive: false },
         Tool { name: "init_project_repo", description: "Create a git repository in the project folder (KiCad .gitignore, all files in a first commit). Refused when the folder already is or lies in a repository. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: false, destructive: false },
         Tool { name: "firmware_releases", description: "Firmware of a project: its own git repository (clone address /git/projects/<id>/firmware.git, next to the hardware repository of the project folder), the firmware releases (annotated tags fw-<major>.<minor>.<patch> with commit, note, who/when) and the hardware revisions (projektversion) each release is compatible with. With version_id (a hardware revision from project_revisions): only the releases compatible with it. project_id must be the current project (not an older version row).", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer", "description": "hardware revision (projektversion ID)"}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "init_firmware_repo", description: "Create the firmware git repository of a project (empty, branch main with a .gitignore for build outputs); served at /git/projects/<id>/firmware.git (read: any login, push: right projekte, no project lock). Does nothing when it exists. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: false, destructive: false },
@@ -1302,6 +1303,7 @@ pub(crate) const CONFIRM_TOOLS: &[(&str, &str)] = &[
     ("receive_order", "Bestellposition einlagern (Lagerbewegung, ggf. Buchung Wareneingang an WE/RE)"),
     ("add_receipt_proof", "Nachweis an einen Eingangsbeleg nachreichen (nur anfügen, nie ersetzen oder löschen)"),
     ("mark_receipt_proof_invalid", "Nachweis eines Eingangsbelegs als ungültig markieren (Datei bleibt)"),
+    ("create_project_folder", "leeren Projektordner unter ProjektRoot anlegen und mit dem Projekt verknüpfen"),
 ];
 
 /// Appended to the description of every tool in [`CONFIRM_TOOLS`].
@@ -1326,7 +1328,7 @@ fn listed(t: &Tool) -> (String, J) {
 /// (`plan.aktuell`; `receive_order`: quantities and the WE/RE booking). The
 /// preview checks what it reads (unknown id: error). None: confirmed (or not
 /// such a tool), the tool runs.
-async fn unconfirmed(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<Option<J>> {
+async fn unconfirmed(db: &crate::db::Db, fa: &crate::files::FileAccess, actor: &Actor, name: &str, a: &J) -> Result<Option<J>> {
     let Some((_, aktion)) = CONFIRM_TOOLS.iter().find(|(n, _)| *n == name) else { return Ok(None) };
     if arg_b(a, "confirm") == Some(true) {
         return Ok(None);
@@ -1426,6 +1428,11 @@ async fn unconfirmed(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Re
             }
             Some(serde_json::to_value(domain::receiptproof::proof(db, need_i(a, "eingangsbeleg_id")?, need_i(a, "nachweis_nr")?).await?)?)
         }
+        // all checks of the real call; the folder it would create
+        "create_project_folder" => {
+            let dir = domain::projectzip::later_folder_plan(db, fa, need_i(a, "project_id")?).await?;
+            Some(json!({"ordner": dir.display().to_string()}))
+        }
         _ => None,
     };
     let mut plan = json!({"angaben": angaben});
@@ -1523,7 +1530,7 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         return Err(domain::conflict(crate::api::OPEN_MAIL_SEND));
     }
     // gap L14: accounting-relevant and master data only with confirm=true, else a preview
-    if let Some(p) = Box::pin(unconfirmed(db, &actor, name, a)).await? {
+    if let Some(p) = Box::pin(unconfirmed(db, &st.files, &actor, name, a)).await? {
         if name == "receive_order" && p["plan"]["aktuell"]["we_re"]["bucht"] == true && !may_book(st, sess).await? {
             return Err(receive_forbidden());
         }
@@ -2683,6 +2690,12 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             }
             let opts = pz::Options { name: arg_s(a, "name"), replace_link: arg_b(a, "replace_link").unwrap_or(false), writer: None };
             serde_json::to_value(pz::store_detached(db.clone(), st.files.clone(), actor.clone(), id, pz::Source::Bytes(bytes), opts, slot).await?)?
+        }
+        "create_project_folder" => {
+            // confirmed by `unconfirmed` (CONFIRM_TOOLS) before this runs
+            let id = need_i(a, "project_id")?;
+            let handbuch = domain::projectzip::create_later_folder(db, &st.files, &actor, id).await?;
+            json!({"project": projects::detail(db, id).await?, "handbuch": handbuch})
         }
         "init_project_repo" => {
             let id = need_i(a, "project_id")?;
@@ -5485,6 +5498,50 @@ mod tests {
         let ro = state(db, true);
         let (err, _) = call(&ro, "create_project", json!({"name": "Y"})).await;
         assert!(err, "read-only");
+    }
+
+    /// create_project_folder: without confirm a preview naming the folder, nothing
+    /// written; with confirm the folder exists and is linked; then refused (has a
+    /// folder), as for a sub-project; refused in read-only mode.
+    #[tokio::test]
+    async fn create_project_folder_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let docs = dir.path().join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        let a = Actor::new("t");
+        let id = projects::create(&db, &a, crate::data! {"bezeichnung" => "Altbau"}).await.unwrap();
+        let sub = projects::create(&db, &a, crate::data! {"bezeichnung" => "Anbau", "id_id" => id}).await.unwrap();
+        let mut s = (*state(db.clone(), false)).clone();
+        s.files = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap().with_project_root(&docs.join("projekte"));
+        let st = Arc::new(s);
+        let target = st.files.project_root.clone().unwrap().join("Altbau");
+        let (err, r) = call(&st, "create_project_folder", json!({"project_id": id})).await;
+        assert!(!err, "{r}");
+        assert_eq!(r["probelauf"], json!(true), "{r}");
+        assert_eq!(r["plan"]["aktuell"]["ordner"].as_str(), Some(target.display().to_string().as_str()), "{r}");
+        assert!(!target.exists(), "preview writes nothing");
+        let h = crate::db::crud::get(&db, "projekt", id).await.unwrap().unwrap().text("handbuch").unwrap_or_default();
+        assert!(h.is_empty(), "{h}");
+        // read-only: refused before anything
+        let mut ro = (*st).clone();
+        ro.ai_readonly = true;
+        let (err, _) = call(&Arc::new(ro), "create_project_folder", json!({"project_id": id, "confirm": true})).await;
+        assert!(err);
+        assert!(!target.exists());
+        let (err, r) = call(&st, "create_project_folder", json!({"project_id": id, "confirm": true})).await;
+        assert!(!err, "{r}");
+        assert!(target.is_dir(), "{r}");
+        assert!(r["handbuch"].as_str().unwrap_or_default().ends_with("Altbau"), "{r}");
+        assert!(r["project"]["projekt"]["handbuch"].as_str().unwrap_or_default().ends_with("Altbau"), "{r}");
+        // now it has one: the preview already refuses
+        let (err, r) = call(&st, "create_project_folder", json!({"project_id": id})).await;
+        assert!(err, "{r}");
+        assert!(r.to_string().contains("schon einen Projektordner"), "{r}");
+        let (err, r) = call(&st, "create_project_folder", json!({"project_id": sub, "confirm": true})).await;
+        assert!(err, "{r}");
+        assert!(r.to_string().contains("Unterprojekte"), "{r}");
+        assert!(!docs.join("projekte/Anbau").exists());
     }
 
     /// create_project without a folder: a new folder named after the project below the

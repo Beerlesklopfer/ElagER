@@ -144,7 +144,7 @@ pub async fn precheck(db: &Db, fa: &FileAccess, id: i64, replace_link: Option<bo
     }
     if let Some(f) = super::revisions::frozen(db, &p).await? {
         return Err(conflict(format!(
-            "Projekt ist als Version {} eingefroren – erst „Neue Revision beginnen“, dann den Projektordner hochladen",
+            "Projekt ist als Version {} eingefroren – erst „Neue Revision beginnen“, dann den Projektordner hochladen oder anlegen",
             f.label
         )));
     }
@@ -325,23 +325,60 @@ fn default_exists_message(folder: &str) -> anyhow::Error {
     ))
 }
 
-/// A new, empty folder below the project root, named after the project, linked as
-/// the project's folder. For a project created without a folder: an existing folder
-/// of that name is never taken over.
-pub async fn create_default_folder(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, name: &str) -> Result<String> {
+/// The folder [`create_default_folder`] would create, with its checks and nothing
+/// created: project root configured, a valid folder name, no file or folder of that
+/// name yet, the value fits EleLa's column, no other project owns the name (also one
+/// in the trash: restoring brings the folder back there).
+pub async fn default_folder_target(db: &Db, fa: &FileAccess, id: i64, name: &str) -> Result<PathBuf> {
     let root = fa.project_root.clone().ok_or_else(|| conflict(not_configured(fa)))?;
     let folder = folder_name(name).ok_or_else(|| invalid(format!("„{name}“ ergibt keinen gültigen Ordnernamen")))?;
     let dir = root.join(&folder);
     if dir.symlink_metadata().is_ok() {
         return Err(default_exists_message(&folder));
     }
-    // before anything is created: the value fits EleLa's column, no other project
-    // owns the name (also one in the trash: restoring brings the folder back there)
     let ph = projects::placeholders(db).await?;
     check_length(&handbuch_value(fa, &ph, &dir))?;
     if let Some(other) = linked_elsewhere(db, fa, &ph, id, &dir).await? {
         return Err(conflict(format!("Der Ordner „{folder}“ gehört schon zu Projekt {other}")));
     }
+    Ok(dir)
+}
+
+/// "Projektordner anlegen" for an existing project (created before projects got a
+/// default folder): the checks of the ZIP upload (configured, writable, current
+/// version, not in the trash, not frozen), no folder stored yet and a top-level
+/// project (sub-projects and devices get none). Returns the project row.
+pub async fn later_folder_check(db: &Db, fa: &FileAccess, id: i64) -> Result<crate::db::Row> {
+    let (_, p) = precheck(db, fa, id, None).await?;
+    if let Some(h) = p.text("handbuch").filter(|h| !h.trim().is_empty()) {
+        return Err(conflict(format!("Das Projekt hat schon einen Projektordner ({h})")));
+    }
+    if p.int("id_id").unwrap_or(0) != 0 {
+        return Err(conflict("Unterprojekte und Geräte bekommen keinen eigenen Projektordner – nur Projekte der obersten Ebene"));
+    }
+    Ok(p)
+}
+
+/// The folder "Projektordner anlegen" would create for project `id` (preview, nothing
+/// created), with all checks of [`create_later_folder`].
+pub async fn later_folder_plan(db: &Db, fa: &FileAccess, id: i64) -> Result<PathBuf> {
+    let p = later_folder_check(db, fa, id).await?;
+    default_folder_target(db, fa, id, &p.text("bezeichnung").unwrap_or_default()).await
+}
+
+/// "Projektordner anlegen": the default folder for an existing project, with the
+/// same rules as at creation ([`create_default_folder`]). Returns the stored folder.
+pub async fn create_later_folder(db: &Db, fa: &FileAccess, actor: &Actor, id: i64) -> Result<String> {
+    let p = later_folder_check(db, fa, id).await?;
+    create_default_folder(db, fa, actor, id, &p.text("bezeichnung").unwrap_or_default()).await
+}
+
+/// A new, empty folder below the project root, named after the project, linked as
+/// the project's folder. For a project created without a folder: an existing folder
+/// of that name is never taken over.
+pub async fn create_default_folder(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, name: &str) -> Result<String> {
+    let dir = default_folder_target(db, fa, id, name).await?;
+    let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let d = dir.clone();
     let made = tokio::task::spawn_blocking(move || {
         let mut b = std::fs::DirBuilder::new();
@@ -365,7 +402,14 @@ pub async fn create_default_folder(db: &Db, fa: &FileAccess, actor: &Actor, id: 
             return Err(e.into());
         }
     }
-    let r = set_folder(db, fa, actor, id, &dir).await;
+    // a folder stored in the meantime (ZIP upload, by hand) is never overwritten:
+    // read again right before linking (for an existing project the window is open)
+    let r = match crate::db::crud::get(db, "projekt", id).await {
+        Ok(Some(p)) if p.text("handbuch").is_some_and(|h| !h.trim().is_empty()) => {
+            Err(conflict(format!("Das Projekt hat inzwischen einen Projektordner ({})", p.text("handbuch").unwrap_or_default())))
+        }
+        _ => set_folder(db, fa, actor, id, &dir).await,
+    };
     if r.is_err() {
         // remove_dir fails on a folder someone filled in the meantime: it stays
         let d = dir.clone();

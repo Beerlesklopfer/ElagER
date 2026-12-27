@@ -4,6 +4,15 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-27 – Projektordner nachträglich anlegen (`feat/projektordner-nachtraeglich`)
+
+- **Projektordner anlegen:** Projekte, die vor dem automatischen Standardordner angelegt wurden (etwa Projekt 56), bekommen ihn nachträglich: Knopf „Projektordner anlegen“ im Reiter „Projektordner“ neben „Projektordner hochladen (ZIP)“, REST `POST /api/projects/{id}/folder` (Recht „Projekte“, wie der ZIP-Upload) und MCP `create_project_folder` (242 Werkzeuge). Es gelten dieselben Regeln wie beim Anlegen: leerer Ordner direkt unter `ProjektRoot`, benannt nach dem Projekt, Rechte 750, ein vorhandener Ordner dieses Namens oder einer, der einem anderen Projekt gehört (auch im Papierkorb), wird nie übernommen. Die Änderung steht wie jede Projektänderung im Änderungsprotokoll.
+- **Abgelehnt mit Grund (409):** Projekt hat schon einen Projektordner, ist ein Unterprojekt oder Gerät, ist als Revision eingefroren (wie beim ZIP-Upload: erst „Neue Revision beginnen“), `ProjektRoot` ist nicht eingerichtet, oder der Ordner existiert bzw. gehört einem anderen Projekt. Ein Projekt im Papierkorb gibt wie beim ZIP-Upload 404 („erst wiederherstellen“). Wird zwischen Prüfung und Verknüpfen anderweitig ein Ordner eingetragen, bleibt dieser und der eigene leere Ordner wird wieder entfernt.
+- **Oberfläche:** Der Knopf erscheint nur bei einem Projekt der obersten Ebene (keine ältere Versionszeile) ohne Projektordner, wenn `ProjektRoot` eingerichtet ist; `GET /api/projects/{id}` liefert dafür `ordner_vorschlag`, die Rückfrage nennt den Ordner, das Ergebnis kommt als Meldung. Neue Texte in fünf Sprachen.
+- **MCP:** `create_project_folder` steht in `CONFIRM_TOOLS`: ohne `confirm: true` nur Vorschau mit allen Prüfungen und dem Ordner, der angelegt würde (`plan.aktuell.ordner`), nichts geschrieben.
+- **Tests:** REST angelegt, verknüpft, 750, `ordner_vorschlag`; abgelehnt bei vorhandenem Projektordner, Unterprojekt, belegtem Namen, Ordner eines anderen Projekts, eingefrorenem Projekt, Projekt im Papierkorb und ohne `ProjektRoot`. MCP Vorschau schreibt nichts, schreibgeschützt abgelehnt, mit Bestätigung angelegt. Oberfläche `folderSuggestion`.
+- **Doku:** Handbuch KiCad („Wie ein Projektordner auf den Server kommt“) und KI-Schnittstelle (Werkzeugliste, „Nur mit Bestätigung“), README.
+
 ### 2026-12-27 – Neues Projekt bekommt seinen Projektordner (`feat/projekt-ordner-anlegen`)
 
 - **Abhängigkeit:** `ammonia` 4.2.6 → 4.2.7 wegen RUSTSEC-2026-0716 (XSS über `set`/`math`-Tags), damit die Abhängigkeitsprüfung wieder grün ist.
