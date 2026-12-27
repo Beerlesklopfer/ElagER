@@ -4,6 +4,14 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-27 – Neues Projekt bekommt seinen Projektordner (`feat/projekt-ordner-anlegen`)
+
+- **Projektordner beim Anlegen:** Ein Projekt, das ohne Projektordner angelegt wird (Oberfläche `POST /api/projects` und MCP `create_project`), bekommt einen neuen, leeren Ordner unter `ProjektRoot`, benannt nach dem Projekt (Rechte 750), und ist damit verknüpft. Ohne `ProjektRoot` geschieht nichts.
+- **Nie übernehmen:** Gibt es dort schon einen Ordner dieses Namens oder gehört er einem anderen Projekt (auch im Papierkorb), wird nichts übernommen; das Projekt entsteht trotzdem, der Grund steht im Hinweis. Ein Fehler beim Ordner verhindert nie das Projekt; Ordner- und Mail-Hinweis werden zusammengeführt.
+- **ZIP direkt danach:** Ein leerer Standardordner gilt bei „Projektordner hochladen (ZIP)“ ohne „Verknüpfung ersetzen“ nicht als vorhandener Ordner.
+- **Tests:** MCP `create_project` ohne Projekt-Stammordner, mit Stammordner (Ordner angelegt, 750, ZIP-Vorprüfung frei), zweites Projekt gleichen Namens (Hinweis, kein Übernehmen), eigener Ordner (kein Standardordner).
+- **Doku:** Handbuch KiCad („Wie ein Projektordner auf den Server kommt“), Beschreibung von `create_project`.
+
 ### 2026-12-22 – Nachweise an freigegebenen Belegen nachreichen (`feat/nachweis-nachreichen`)
 
 - **Nachweis nachreichen:** An Eingangs-, Eigen- und Einlagebelege mit Status „neu“ **oder „freigegeben“** lassen sich Nachweise anhängen – etwa die Originalrechnung, die erst nach einem Eigenbeleg kam. Je Nachweis eine Datei mit laufender Nummer je Beleg (**N1, N2 …**), SHA-256, Dateiname, Typ, Größe, Zeitpunkt, Benutzer und optionaler Bemerkung (≤ 500 Zeichen, z. B. „Datum auf Rechnung 16.03., Beleg 13.03.“), als BLOB in der Datenbank. Buchung, Betrag, Status und Datei des Belegs (auch das PDF eines Eigen-/Einlagebelegs) bleiben unverändert, es wird nichts gebucht. An stornierte und verworfene Belege nicht. Höchstens 20 Nachweise je Beleg, 20 MB je Datei, 40 MB zusammen; dieselbe Datei wie die Belegdatei, ein Anhang oder ein anderer Nachweis wird abgelehnt.

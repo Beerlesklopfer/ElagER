@@ -262,7 +262,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "receive_order", description: "Book a delivered order line into stock (pieces = packs × pack size); updates the weighted purchase price. Target: bauteilkiste_id (a place of the ordered variant), or box_id with compartment (the variant's place there, created if missing; as delivery_lines suggests), else the line's own place. split_reserve=true: fill the place up to its maximum quantity and book the rest into the reserve store like book_stock (reserve_bauteilkiste_id, reserve_box_id, reserve_compartment, home_quantity); the answer carries the split. When the bookkeeping is set up and the line has a price and a supplier, the same transaction books Wareneingang an WE/RE-Verrechnung per stock movement (buchungen; under its purchase order BE… or else its supplier and order number); ausgleich names the incoming document a receipt after the invoice was cleared against and the amount; warnungen says why none was booked (no price, no supplier, account mapping).", schema: || obj(json!({"order_id": {"type": "integer"}, "quantity": {"type": "number", "description": "packs received; default = rest"}, "bauteilkiste_id": {"type": "integer"}, "box_id": {"type": "integer"}, "compartment": {"type": "string", "description": "compartment (Lagernr) in box_id"}, "split_reserve": {"type": "boolean", "default": false}, "home_quantity": {"type": "number"}, "reserve_bauteilkiste_id": {"type": "integer"}, "reserve_box_id": {"type": "integer"}, "reserve_compartment": {"type": "string"}}), &["order_id"]), read_only: false, destructive: false },
         Tool { name: "version", description: "Which ElagER build answers: version, git commit (with -dirty when built from uncommitted changes), branch, commit date and build time, plus the database it is connected to. Use it to check whether a feature from a given commit is installed.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "list_projects", description: "Projects/devices with number of BOM positions; id_id is the parent in the project tree (null = top level), projektversion_id is set while the project is frozen as a revision.", schema: || obj(json!({"query": {"type": "string"}}), &[]), read_only: true, destructive: false },
-        Tool { name: "create_project", description: "Create a project (EleLa projekt): name required; folder is the project folder (Handbuch) with the KiCad files, as this server sees it (project_files lists them). parent_id puts it under another project in the tree and it inherits the parent's type, so a device (Gerät) can only be created under an existing device; without parent_id (or 0) it is a top-level project. Search list_projects first: names need not be unique and there is no delete tool. Then import_bom with a schematic from project_files fills the BOM. mail=true switches its mail folder on (see set_project_mail; default off). Ask the user before calling.", schema: || {
+        Tool { name: "create_project", description: "Create a project (EleLa projekt): name required; folder is the project folder (Handbuch) with the KiCad files, as this server sees it (project_files lists them). parent_id puts it under another project in the tree and it inherits the parent's type, so a device (Gerät) can only be created under an existing device; without parent_id (or 0) it is a top-level project. Search list_projects first: names need not be unique and there is no delete tool. Then import_bom with a schematic from project_files fills the BOM. mail=true switches its mail folder on (see set_project_mail; default off). Without folder and with a project root configured, a new empty folder named after the project is created below the project root and set as its folder (an existing folder of that name is never taken over; then the project is created with a note in hinweis). Ask the user before calling.", schema: || {
             let mut p = field_props(PROJECT_FIELDS, None);
             p["mail"] = json!({"type": "boolean", "default": false, "description": "switch Mail: keep an IMAP folder Projekte/<name> for the project"});
             obj(p, &["name"])
@@ -2510,13 +2510,21 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
                 a["parent_id"] = J::Null;
             }
             let d = field_data(db, "projekt", PROJECT_FIELDS, &a).await?;
+            let folder_given = d.get("handbuch").and_then(|v| v.to_text()).is_some_and(|t| !t.trim().is_empty());
+            let name = d.get("bezeichnung").and_then(|v| v.to_text()).unwrap_or_default();
             let id = projects::create(db, &actor, d).await?;
-            // the switch after the project's transaction; the folder in the background
-            // the project exists now: a failing mail step is a note, never an error
+            // the project exists now: a failing folder or mail step is a note, never an error
             let mut hinweis = None;
+            if !folder_given {
+                hinweis = domain::projectzip::default_folder_note(db, &st.files, &actor, id, &name).await;
+            }
             if arg_b(&a, "mail") == Some(true) {
                 if let Err(e) = Box::pin(project_mail_tool(st, db, &actor, "set_project_mail", &json!({"project_id": id, "aktiv": true}))).await {
-                    hinweis = Some(format!("Projekt angelegt, Mail-Schalter nicht gesetzt: {e}"));
+                    let note = format!("Projekt angelegt, Mail-Schalter nicht gesetzt: {e}");
+                    hinweis = Some(match hinweis {
+                        Some(h) => format!("{h}; {note}"),
+                        None => note,
+                    });
                 }
             }
             let mut v = serde_json::to_value(projects::detail(db, id).await?)?;
@@ -5482,6 +5490,44 @@ mod tests {
         let ro = state(db, true);
         let (err, _) = call(&ro, "create_project", json!({"name": "Y"})).await;
         assert!(err, "read-only");
+    }
+
+    /// create_project without a folder: a new folder named after the project below the
+    /// project root becomes its folder; an existing folder of that name is left alone
+    /// and the project is created with a note; without a project root nothing happens.
+    #[tokio::test]
+    async fn create_project_default_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let docs = dir.path().join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        let (err, r) = call(&state(db.clone(), false), "create_project", json!({"name": "Ohne Root"})).await;
+        assert!(!err, "{r}");
+        assert!(r.get("hinweis").is_none() || r["hinweis"].is_null(), "{r}");
+        let files = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap().with_project_root(&docs.join("projekte"));
+        let mut s = (*state(db.clone(), false)).clone();
+        s.files = files;
+        let st = Arc::new(s);
+        let (err, r) = call(&st, "create_project", json!({"name": "Mini"})).await;
+        assert!(!err, "{r}");
+        assert!(docs.join("projekte").join("Mini").is_dir(), "{r}");
+        // the empty default folder is no obstacle for a ZIP upload right after creation
+        let mini = r["projekt"]["id"].as_i64().unwrap();
+        assert!(crate::domain::projectzip::precheck(&db, &st.files, mini, Some(false)).await.is_ok());
+        // the default folder is private to its owner, as the other project folders
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(docs.join("projekte").join("Mini")).unwrap().permissions()) & 0o777, 0o750);
+        assert!(r["projekt"]["handbuch"].as_str().unwrap_or_default().contains("Mini"), "{r}");
+        assert!(r.get("hinweis").is_none() || r["hinweis"].is_null(), "{r}");
+        // the same name again: the existing folder is never taken over, the project exists
+        let (err, r) = call(&st, "create_project", json!({"name": "Mini"})).await;
+        assert!(!err, "{r}");
+        assert!(r["hinweis"].as_str().unwrap_or_default().contains("schon einen Ordner"), "{r}");
+        assert!(r["projekt"]["id"].as_i64().is_some(), "{r}");
+        // a folder given by the caller is taken as it is: no default folder
+        let (err, r) = call(&st, "create_project", json!({"name": "Eigen", "folder": "/srv/eigen"})).await;
+        assert!(!err, "{r}");
+        assert!(!docs.join("projekte").join("Eigen").exists(), "{r}");
     }
 
     /// upload_project_zip: unpacks below the project root and sets the folder; refused

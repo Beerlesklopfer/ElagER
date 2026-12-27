@@ -151,6 +151,11 @@ pub async fn precheck(db: &Db, fa: &FileAccess, id: i64, replace_link: Option<bo
     if replace_link == Some(false) {
         // any stored folder counts, even one that cannot be resolved here
         if let Some(h) = p.text("handbuch").filter(|h| !h.trim().is_empty()) {
+            // an empty folder (the default folder of a new project) holds nothing to replace
+            let ph = projects::placeholders(db).await?;
+            if fa.translate(&h, &ph).is_some_and(|t| empty_dir(&t)) {
+                return Ok((root, p));
+            }
             return Err(conflict(format!(
                 "Das Projekt hat schon einen Projektordner ({h}). Mit „Verknüpfung ersetzen“ (replace_link) \
                  zeigt es auf den neuen Ordner; der alte bleibt unverändert liegen"
@@ -296,6 +301,47 @@ pub async fn link(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, dir: &Path) 
         let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(d)).await;
     }
     r
+}
+
+/// A new, empty folder below the project root, named after the project, linked as
+/// the project's folder. For a project created without a folder: an existing folder
+/// of that name is never taken over.
+pub async fn create_default_folder(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, name: &str) -> Result<String> {
+    let root = fa.project_root.clone().ok_or_else(|| conflict(not_configured(fa)))?;
+    let folder = folder_name(name).ok_or_else(|| invalid("Aus dem Projektnamen lässt sich kein Ordnername bilden"))?;
+    let dir = root.join(&folder);
+    if dir.exists() {
+        return Err(conflict(format!(
+            "Im Projektordner gibt es schon einen Ordner „{folder}“ – den Projektordner von Hand eintragen oder das Projekt anders benennen"
+        )));
+    }
+    // a folder name another project still owns (also one in the trash) is not taken over
+    let ph = projects::placeholders(db).await?;
+    if let Some(other) = linked_elsewhere(db, fa, &ph, id, &dir).await? {
+        return Err(conflict(format!("Der Ordner „{folder}“ gehört schon zu Projekt {other}")));
+    }
+    let d = dir.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o750);
+        b.create(&d)
+    })
+    .await??;
+    link(db, fa, actor, id, &dir).await
+}
+
+/// After a project was created without a folder: its default folder below the
+/// project root. Without a project root there is no folder to make (no note). A
+/// failure is a note for the caller, never an error: the project exists.
+pub async fn default_folder_note(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, name: &str) -> Option<String> {
+    if fa.project_root.is_none() {
+        return None;
+    }
+    match create_default_folder(db, fa, actor, id, name).await {
+        Ok(_) => None,
+        Err(e) => Some(format!("Projekt angelegt, Projektordner nicht angelegt: {e}")),
+    }
 }
 
 /// Reads the end-of-central-directory records (classic and Zip64) from the file's

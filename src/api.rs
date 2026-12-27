@@ -3818,13 +3818,25 @@ fn take_mail_switch(b: &mut J) -> Result<Option<bool>, ApiError> {
 
 async fn create_project(State(st): State<Shared>, User(a): User, Json(mut b): Json<J>) -> R<J> {
     let mail = take_mail_switch(&mut b)?;
-    let id = projects::create(&st.db, &a, data_from_json(&b)?).await?;
-    // the switch and the folder after the project's transaction; never blocks the project
+    let data = data_from_json(&b)?;
+    let folder_given = data.get("handbuch").and_then(|v| v.to_text()).is_some_and(|t| !t.trim().is_empty());
+    let name = data.get("bezeichnung").and_then(|v| v.to_text()).unwrap_or_default();
+    let id = projects::create(&st.db, &a, data).await?;
+    // the folder and the switch after the project's transaction; never blocks the project
     let mut hinweis = None;
+    if !folder_given {
+        hinweis = domain::projectzip::default_folder_note(&st.db, &st.files, &a, id, &name).await;
+    }
     if mail == Some(true) {
         match domain::projectmail::set_active(&st.db, &a, id, true).await {
             Ok(_) => crate::projectmail::spawn_sync(mail_ctx(&st), id),
-            Err(e) => hinweis = Some(format!("Projekt angelegt, Mail-Schalter nicht gesetzt: {e}")),
+            Err(e) => {
+                let note = format!("Projekt angelegt, Mail-Schalter nicht gesetzt: {e}");
+                hinweis = Some(match hinweis {
+                    Some(h) => format!("{h}; {note}"),
+                    None => note,
+                });
+            }
         }
     }
     Ok(Json(json!({"id": id, "hinweis": hinweis})))

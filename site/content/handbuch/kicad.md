@@ -115,6 +115,7 @@ Jeder Projektordner, der **direkt unter `ProjektRoot`** liegt, ist im Serverbetr
 
 **Wie ein Projektordner auf den Server kommt:**
 
+- Ein neues Projekt ohne eingetragenen Projektordner bekommt beim Anlegen automatisch einen leeren Ordner unter `ProjektRoot`, benannt nach dem Projekt (Rechte 750). Gibt es dort schon einen Ordner dieses Namens oder gehört er einem anderen Projekt, wird er nie übernommen: Das Projekt entsteht trotzdem, mit einem Hinweis, und der Ordner wird von Hand eingetragen. Ohne `ProjektRoot` passiert nichts. Ein solcher leerer Ordner ist kein Hindernis für „Projektordner hochladen (ZIP)“ direkt danach.
 - „Projektordner hochladen (ZIP)“ in der Projektansicht entpackt einen KiCad-Projektordner (bis 256 MiB) in einen neuen Ordner unter `ProjektRoot` und trägt ihn als Projektordner ein. Ein vorhandener Ordner wird nie überschrieben.
 - Oder der Ordner liegt schon dort, etwa aus der alten EleLa-Freigabe, und ist im Projekt eingetragen (`PathMap` übersetzt alte Pfade).
 
