@@ -39,7 +39,7 @@
   import ProjectDelete from '../components/ProjectDelete.svelte';
   import ProjectTrash from '../components/ProjectTrash.svelte';
   import ProjectKit from '../components/ProjectKit.svelte';
-  import { uploadProjectZip, zipBlocked, zipResultText } from '../lib/projectzip.js';
+  import { uploadProjectZip, zipBlocked, zipHasFolder, zipResultText } from '../lib/projectzip.js';
   import { revView } from '../lib/revisionview.svelte.js';
 
   let list = $state([]);
@@ -395,7 +395,7 @@
       else {
         const r = await api.post('/projects', v);
         go('projects', r.id);
-        // the project is there; a mail switch that could not be set is a note from the server
+        // the project is there; a default folder or mail switch that could not be set up is a note from the server
         if (r.hinweis) toast(r.hinweis, 'warn', 8000);
         // the project exists now: a failed upload is reported, the dialog closes anyway
         if (newZip) {
@@ -891,7 +891,7 @@
       {:else if tab === 'board3d' || tab === 'gerber' || tab === 'folder'}
         {#if ver}<p class="verbanner small">{verBusy ? t('revisions.preparing') : t('revisions.viewing', { v: tagged.find((x) => x.row.id === ver)?.tag ?? '' })}</p>
         {:else if !isMainLine && d.projekt.handbuch}<p class="verbanner small">{lineErr && !lineBusy ? lineErr : lineBusy || !linePath ? t('revisions.preparing') : t('variants.viewing', { line, commit: (lineSnap?.commit ?? '').slice(0, 7) })}</p>{/if}
-        {#if tab === 'folder' && !ver && isMainLine}<ProjectZipUpload projectId={sel} hasFolder={!!d.projekt.handbuch} {locked} onstored={refresh} />{/if}
+        {#if tab === 'folder' && !ver && isMainLine}<ProjectZipUpload projectId={sel} hasFolder={zipHasFolder(d)} {locked} onstored={refresh} />{/if}
         {#if !viewPath}
           {#if !ver && (isMainLine || !d.projekt.handbuch)}<p class="empty">{t('files.no_folder')}</p>{/if}
         {:else if tab === 'board3d'}

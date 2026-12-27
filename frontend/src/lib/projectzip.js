@@ -9,6 +9,13 @@ import { t } from './i18n.svelte.js';
 // Largest ZIP the server takes (MiB), as in domain/projectzip.rs
 export const ZIP_MAX_MB = 256;
 
+// Whether the project counts as having a folder for the ZIP upload (then the GUI asks
+// about replacing the link): an empty default folder below ProjektRoot (ordner_leer
+// from GET /api/projects/{id}) does not, the ZIP is unpacked into it.
+export function zipHasFolder(d) {
+  return !!d?.projekt?.handbuch?.trim() && !d?.ordner_leer;
+}
+
 // Why the upload is not offered, or null when it is
 export function zipBlocked() {
   const i = app.info;

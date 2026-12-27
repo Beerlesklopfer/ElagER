@@ -4,6 +4,16 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-27 – Neues Projekt bekommt seinen Projektordner (`feat/projekt-ordner-anlegen`)
+
+- **Abhängigkeit:** `ammonia` 4.2.6 → 4.2.7 wegen RUSTSEC-2026-0716 (XSS über `set`/`math`-Tags), damit die Abhängigkeitsprüfung wieder grün ist.
+- **Projektordner beim Anlegen:** Ein Projekt auf oberster Ebene, das ohne Projektordner angelegt wird (Oberfläche `POST /api/projects` und MCP `create_project`), bekommt einen neuen, leeren Ordner direkt unter `ProjektRoot`, benannt nach dem Projekt (Rechte 750, unabhängig von der umask), und ist damit verknüpft. Unterprojekte und Geräte (mit übergeordnetem Projekt) bekommen keinen. Ohne `ProjektRoot` geschieht nichts.
+- **Nie übernehmen:** Gibt es dort schon einen Ordner dieses Namens (auch wenn er im selben Moment entsteht) oder gehört er einem anderen Projekt (auch im Papierkorb), wird nichts übernommen; das Projekt entsteht trotzdem, der Grund steht im Hinweis. Die Pfadlänge für EleLa wird vor dem Anlegen geprüft; schlägt das Verknüpfen fehl, wird nur der eigene leere Ordner wieder entfernt, nie sein Inhalt. Ein Fehler beim Ordner verhindert nie das Projekt; Ordner- und Mail-Hinweis werden zusammengeführt.
+- **ZIP direkt danach:** Ein leerer Ordner direkt unter `ProjektRoot` gilt bei „Projektordner hochladen (ZIP)“ ohne „Verknüpfung ersetzen“ nicht als vorhandener Ordner; ein leerer Ordner anderswo (Einhängepunkt einer nicht eingehängten Freigabe) weiter schon. Die Projektansicht bekommt dafür `ordner_leer` und fragt bei einem leeren Standardordner nicht mehr nach dem Ersetzen der Verknüpfung. Pfadvergleich ohne Windows-Präfix `\\?\`.
+- **Tests:** MCP `create_project` ohne/mit Stammordner (angelegt, 750, ZIP-Vorprüfung frei), gleicher Name, eigener Ordner, Unterprojekt; REST `POST /api/projects` (Ordner, `ordner_leer`, Unterprojekt ohne Ordner, vorhandener Ordner, Name eines Projekts im Papierkorb, Name ohne gültigen Ordnernamen); Vorprüfung nur direkt unter `ProjektRoot`; Längenprüfung vor dem Anlegen und Aufräumen nur des leeren Ordners; Oberfläche `zipHasFolder`.
+- **Doku:** Handbuch KiCad („Wie ein Projektordner auf den Server kommt“), Beschreibungen von `create_project` und `upload_project_zip`.
+- **Später:** Den leeren Standardordner entfernen, wenn die Verknüpfung auf einen anderen Ordner wechselt.
+
 ### 2026-12-22 – Nachweise an freigegebenen Belegen nachreichen (`feat/nachweis-nachreichen`)
 
 - **Nachweis nachreichen:** An Eingangs-, Eigen- und Einlagebelege mit Status „neu“ **oder „freigegeben“** lassen sich Nachweise anhängen – etwa die Originalrechnung, die erst nach einem Eigenbeleg kam. Je Nachweis eine Datei mit laufender Nummer je Beleg (**N1, N2 …**), SHA-256, Dateiname, Typ, Größe, Zeitpunkt, Benutzer und optionaler Bemerkung (≤ 500 Zeichen, z. B. „Datum auf Rechnung 16.03., Beleg 13.03.“), als BLOB in der Datenbank. Buchung, Betrag, Status und Datei des Belegs (auch das PDF eines Eigen-/Einlagebelegs) bleiben unverändert, es wird nichts gebucht. An stornierte und verworfene Belege nicht. Höchstens 20 Nachweise je Beleg, 20 MB je Datei, 40 MB zusammen; dieselbe Datei wie die Belegdatei, ein Anhang oder ein anderer Nachweis wird abgelehnt.

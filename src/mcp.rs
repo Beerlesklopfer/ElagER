@@ -262,7 +262,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "receive_order", description: "Book a delivered order line into stock (pieces = packs × pack size); updates the weighted purchase price. Target: bauteilkiste_id (a place of the ordered variant), or box_id with compartment (the variant's place there, created if missing; as delivery_lines suggests), else the line's own place. split_reserve=true: fill the place up to its maximum quantity and book the rest into the reserve store like book_stock (reserve_bauteilkiste_id, reserve_box_id, reserve_compartment, home_quantity); the answer carries the split. When the bookkeeping is set up and the line has a price and a supplier, the same transaction books Wareneingang an WE/RE-Verrechnung per stock movement (buchungen; under its purchase order BE… or else its supplier and order number); ausgleich names the incoming document a receipt after the invoice was cleared against and the amount; warnungen says why none was booked (no price, no supplier, account mapping).", schema: || obj(json!({"order_id": {"type": "integer"}, "quantity": {"type": "number", "description": "packs received; default = rest"}, "bauteilkiste_id": {"type": "integer"}, "box_id": {"type": "integer"}, "compartment": {"type": "string", "description": "compartment (Lagernr) in box_id"}, "split_reserve": {"type": "boolean", "default": false}, "home_quantity": {"type": "number"}, "reserve_bauteilkiste_id": {"type": "integer"}, "reserve_box_id": {"type": "integer"}, "reserve_compartment": {"type": "string"}}), &["order_id"]), read_only: false, destructive: false },
         Tool { name: "version", description: "Which ElagER build answers: version, git commit (with -dirty when built from uncommitted changes), branch, commit date and build time, plus the database it is connected to. Use it to check whether a feature from a given commit is installed.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "list_projects", description: "Projects/devices with number of BOM positions; id_id is the parent in the project tree (null = top level), projektversion_id is set while the project is frozen as a revision.", schema: || obj(json!({"query": {"type": "string"}}), &[]), read_only: true, destructive: false },
-        Tool { name: "create_project", description: "Create a project (EleLa projekt): name required; folder is the project folder (Handbuch) with the KiCad files, as this server sees it (project_files lists them). parent_id puts it under another project in the tree and it inherits the parent's type, so a device (Gerät) can only be created under an existing device; without parent_id (or 0) it is a top-level project. Search list_projects first: names need not be unique and there is no delete tool. Then import_bom with a schematic from project_files fills the BOM. mail=true switches its mail folder on (see set_project_mail; default off). Ask the user before calling.", schema: || {
+        Tool { name: "create_project", description: "Create a project (EleLa projekt): name required; folder is the project folder (Handbuch) with the KiCad files, as this server sees it (project_files lists them). parent_id puts it under another project in the tree and it inherits the parent's type, so a device (Gerät) can only be created under an existing device; without parent_id (or 0) it is a top-level project. Search list_projects first: names need not be unique and there is no delete tool. Then import_bom with a schematic from project_files fills the BOM. mail=true switches its mail folder on (see set_project_mail; default off). A top-level project (no parent_id) without folder gets, with a project root configured, a new empty folder named after the project below the project root as its folder (an existing folder of that name, or one another project owns, is never taken over; then the project is created with a note in hinweis). Sub-projects and devices get no folder. Ask the user before calling.", schema: || {
             let mut p = field_props(PROJECT_FIELDS, None);
             p["mail"] = json!({"type": "boolean", "default": false, "description": "switch Mail: keep an IMAP folder Projekte/<name> for the project"});
             obj(p, &["name"])
@@ -288,7 +288,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "create_project_variant", description: "Create a variant of a KiCad project: a git branch variante/<name> in the project's repository that lives side by side with the main line (e.g. RPI next to the Banana-Pi main line), created from a revision tag (base \"v1.0-A\") or the head of a line (base \"main\" or a variant name; default main). Nothing is copied. The variant gets its own revisions (tags v<version>-<name>-<revision>), its own frozen state and its own lock; elager-cli opens it with the link parameter variant=<name>. Name: letters, digits, - and _, 1–32 characters, not main, unique per project. Ask the user before calling; pass confirm=true only after the user agreed.", schema: || obj(json!({"project_id": {"type": "integer"}, "name": {"type": "string"}, "base": {"type": "string", "description": "revision tag (v1.0-A) or line (main, variant name); default main"}, "display_name": {"type": "string"}, "confirm": {"type": "boolean", "description": "true only after the user agreed"}}), &["project_id", "name", "confirm"]), read_only: false, destructive: false },
         Tool { name: "update_project_variant", description: "Set or clear (empty) the display name of a line of a project: main (e.g. \"BPI\") or a variant. Name and branch of a variant never change. Ask the user before calling; pass confirm=true only after the user agreed.", schema: || obj(json!({"project_id": {"type": "integer"}, "variant": {"type": "string", "description": "main or a variant name"}, "display_name": {"type": "string"}, "confirm": {"type": "boolean"}}), &["project_id", "variant", "display_name", "confirm"]), read_only: false, destructive: false },
         Tool { name: "delete_project_variant", description: "Delete a variant of a project. Refused while it has released revisions, tags in the repository or a lock. Its branch is not destroyed: the head is kept as refs/elager/varianten-geloescht/<name>-<time> in the repository (not served), so no commit is lost. ALWAYS ask the user first and name project and variant; pass confirm=true only after the user agreed.", schema: || obj(json!({"project_id": {"type": "integer"}, "variant": {"type": "string"}, "confirm": {"type": "boolean"}}), &["project_id", "variant", "confirm"]), read_only: false, destructive: true },
-        Tool { name: "upload_project_zip", description: "Store a KiCad project folder sent as ZIP (base64, at most 11 MiB decoded: the whole MCP request is limited to 16 MiB; larger folders go through the GUI upload, up to 256 MiB) on the server: it is unpacked into a new folder below the server's project root ([Dateien] ProjektRoot) and set as the project's folder (projekt.Handbuch), so project_files and import_bom work on it. name: folder name (default: from the project name); an existing folder of that name is refused (update existing folders over WebDAV). A project that already has a folder stored is refused unless replace_link=true (only the link changes, the old folder stays); a folder another project links is refused. Frozen projects are refused. Hidden entries (.git, __MACOSX), links and settings files are skipped; a single top-level folder in the ZIP is stripped. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}, "zip_base64": {"type": "string", "description": "the ZIP file, base64 (optionally as data: URL)"}, "name": {"type": "string"}, "replace_link": {"type": "boolean", "default": false}}), &["project_id", "zip_base64"]), read_only: false, destructive: false },
+        Tool { name: "upload_project_zip", description: "Store a KiCad project folder sent as ZIP (base64, at most 11 MiB decoded: the whole MCP request is limited to 16 MiB; larger folders go through the GUI upload, up to 256 MiB) on the server: it is unpacked into a new folder below the server's project root ([Dateien] ProjektRoot) and set as the project's folder (projekt.Handbuch), so project_files and import_bom work on it. name: folder name (default: from the project name); an existing folder of that name is refused (update existing folders over WebDAV). A project that already has a folder stored is refused unless replace_link=true (only the link changes, the old folder stays); an empty folder directly below the project root (the default folder create_project makes) does not count, the ZIP is unpacked into it when the name matches; a folder another project links is refused. Frozen projects are refused. Hidden entries (.git, __MACOSX), links and settings files are skipped; a single top-level folder in the ZIP is stripped. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}, "zip_base64": {"type": "string", "description": "the ZIP file, base64 (optionally as data: URL)"}, "name": {"type": "string"}, "replace_link": {"type": "boolean", "default": false}}), &["project_id", "zip_base64"]), read_only: false, destructive: false },
         Tool { name: "init_project_repo", description: "Create a git repository in the project folder (KiCad .gitignore, all files in a first commit). Refused when the folder already is or lies in a repository. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: false, destructive: false },
         Tool { name: "firmware_releases", description: "Firmware of a project: its own git repository (clone address /git/projects/<id>/firmware.git, next to the hardware repository of the project folder), the firmware releases (annotated tags fw-<major>.<minor>.<patch> with commit, note, who/when) and the hardware revisions (projektversion) each release is compatible with. With version_id (a hardware revision from project_revisions): only the releases compatible with it. project_id must be the current project (not an older version row).", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer", "description": "hardware revision (projektversion ID)"}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "init_firmware_repo", description: "Create the firmware git repository of a project (empty, branch main with a .gitignore for build outputs); served at /git/projects/<id>/firmware.git (read: any login, push: right projekte, no project lock). Does nothing when it exists. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: false, destructive: false },
@@ -2511,12 +2511,15 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             }
             let d = field_data(db, "projekt", PROJECT_FIELDS, &a).await?;
             let id = projects::create(db, &actor, d).await?;
-            // the switch after the project's transaction; the folder in the background
-            // the project exists now: a failing mail step is a note, never an error
-            let mut hinweis = None;
+            // the project exists now: a failing folder or mail step is a note, never an error
+            let mut hinweis = domain::projectzip::default_folder_note(db, &st.files, &actor, id).await;
             if arg_b(&a, "mail") == Some(true) {
                 if let Err(e) = Box::pin(project_mail_tool(st, db, &actor, "set_project_mail", &json!({"project_id": id, "aktiv": true}))).await {
-                    hinweis = Some(format!("Projekt angelegt, Mail-Schalter nicht gesetzt: {e}"));
+                    let note = format!("Projekt angelegt, Mail-Schalter nicht gesetzt: {e}");
+                    hinweis = Some(match hinweis {
+                        Some(h) => format!("{h}; {note}"),
+                        None => note,
+                    });
                 }
             }
             let mut v = serde_json::to_value(projects::detail(db, id).await?)?;
@@ -5482,6 +5485,50 @@ mod tests {
         let ro = state(db, true);
         let (err, _) = call(&ro, "create_project", json!({"name": "Y"})).await;
         assert!(err, "read-only");
+    }
+
+    /// create_project without a folder: a new folder named after the project below the
+    /// project root becomes its folder; an existing folder of that name is left alone
+    /// and the project is created with a note; without a project root nothing happens.
+    #[tokio::test]
+    async fn create_project_default_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let docs = dir.path().join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        let (err, r) = call(&state(db.clone(), false), "create_project", json!({"name": "Ohne Root"})).await;
+        assert!(!err, "{r}");
+        assert!(r.get("hinweis").is_none() || r["hinweis"].is_null(), "{r}");
+        let files = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap().with_project_root(&docs.join("projekte"));
+        let mut s = (*state(db.clone(), false)).clone();
+        s.files = files;
+        let st = Arc::new(s);
+        let (err, r) = call(&st, "create_project", json!({"name": "Mini"})).await;
+        assert!(!err, "{r}");
+        assert!(docs.join("projekte").join("Mini").is_dir(), "{r}");
+        // the empty default folder is no obstacle for a ZIP upload right after creation
+        let mini = r["projekt"]["id"].as_i64().unwrap();
+        assert!(crate::domain::projectzip::precheck(&db, &st.files, mini, Some(false)).await.is_ok());
+        // the default folder is private to its owner, as the other project folders
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(docs.join("projekte").join("Mini")).unwrap().permissions()) & 0o777, 0o750);
+        assert!(r["projekt"]["handbuch"].as_str().unwrap_or_default().contains("Mini"), "{r}");
+        assert!(r.get("hinweis").is_none() || r["hinweis"].is_null(), "{r}");
+        // the same name again: the existing folder is never taken over, the project exists
+        let (err, r) = call(&st, "create_project", json!({"name": "Mini"})).await;
+        assert!(!err, "{r}");
+        assert!(r["hinweis"].as_str().unwrap_or_default().contains("schon einen Ordner"), "{r}");
+        assert!(r["projekt"]["id"].as_i64().is_some(), "{r}");
+        // a folder given by the caller is taken as it is: no default folder
+        let (err, r) = call(&st, "create_project", json!({"name": "Eigen", "folder": "/srv/eigen"})).await;
+        assert!(!err, "{r}");
+        assert!(!docs.join("projekte").join("Eigen").exists(), "{r}");
+        // a sub-project (or device) gets no folder of its own
+        let (err, r) = call(&st, "create_project", json!({"name": "Unterteil", "parent_id": mini})).await;
+        assert!(!err, "{r}");
+        assert!(!docs.join("projekte").join("Unterteil").exists(), "{r}");
+        assert!(r["projekt"]["handbuch"].as_str().unwrap_or_default().is_empty(), "{r}");
+        assert!(r.get("hinweis").is_none() || r["hinweis"].is_null(), "{r}");
     }
 
     /// upload_project_zip: unpacks below the project root and sets the folder; refused
