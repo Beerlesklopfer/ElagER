@@ -3772,6 +3772,10 @@ async fn get_project(State(st): State<Shared>, headers: HeaderMap, Path(id): Pat
         true => json!(server_url(&st, &headers, &crate::projectgit::url_path(id))),
         false => J::Null,
     };
+    // an empty folder directly below ProjektRoot (the default folder of a new project):
+    // a ZIP upload goes into it, the GUI does not ask about replacing the link
+    let h = v["projekt"]["handbuch"].as_str().unwrap_or_default().to_string();
+    v["ordner_leer"] = json!(!h.trim().is_empty() && domain::projectzip::empty_root_folder(&st.files, &projects::placeholders(&st.db).await?, &h));
     Ok(Json(v))
 }
 
@@ -3818,15 +3822,9 @@ fn take_mail_switch(b: &mut J) -> Result<Option<bool>, ApiError> {
 
 async fn create_project(State(st): State<Shared>, User(a): User, Json(mut b): Json<J>) -> R<J> {
     let mail = take_mail_switch(&mut b)?;
-    let data = data_from_json(&b)?;
-    let folder_given = data.get("handbuch").and_then(|v| v.to_text()).is_some_and(|t| !t.trim().is_empty());
-    let name = data.get("bezeichnung").and_then(|v| v.to_text()).unwrap_or_default();
-    let id = projects::create(&st.db, &a, data).await?;
+    let id = projects::create(&st.db, &a, data_from_json(&b)?).await?;
     // the folder and the switch after the project's transaction; never blocks the project
-    let mut hinweis = None;
-    if !folder_given {
-        hinweis = domain::projectzip::default_folder_note(&st.db, &st.files, &a, id, &name).await;
-    }
+    let mut hinweis = domain::projectzip::default_folder_note(&st.db, &st.files, &a, id).await;
     if mail == Some(true) {
         match domain::projectmail::set_active(&st.db, &a, id, true).await {
             Ok(_) => crate::projectmail::spawn_sync(mail_ctx(&st), id),
@@ -7654,6 +7652,71 @@ mod login_tests {
         let r = post_multipart(addr, &path, &[("Cookie", ben.as_str()), ("Origin", origin.as_str())], &z, &fields).await;
         assert_eq!(r.status, 200, "{}", r.body);
         assert!(docs.join("projekte/Neu/Netzteil.kicad_pro").is_file());
+    }
+
+    /// POST /api/projects without a folder: a top-level project gets an empty folder
+    /// below ProjektRoot (no note; the detail marks it empty), a sub-project none; a
+    /// name a project in the trash owns, an existing folder and a name without a
+    /// valid folder name give a note, the project is created all the same.
+    #[tokio::test]
+    async fn create_project_default_folder_over_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let docs = dir.path().join("docs");
+        std::fs::create_dir_all(docs.join("projekte")).unwrap();
+        let mut s = (*state(db.clone(), false, None)).clone();
+        s.files = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap().with_project_root(&docs.join("projekte"));
+        let st = Arc::new(s);
+        let addr = serve(st.clone()).await;
+        let root = st.files.project_root.clone().unwrap();
+        let post = |b: J| async move { http(addr, "POST", "/api/projects", &[], &b.to_string()).await };
+
+        let r = post(json!({"bezeichnung": "Mini"})).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(r.json()["hinweis"].is_null(), "{}", r.body);
+        let mini = r.json()["id"].as_i64().unwrap();
+        assert!(root.join("Mini").is_dir());
+        let d = http(addr, "GET", &format!("/api/projects/{mini}"), &[], "").await.json();
+        assert!(d["projekt"]["handbuch"].as_str().unwrap_or_default().ends_with("Mini"), "{d}");
+        assert_eq!(d["ordner_leer"], json!(true), "{d}");
+        // once something is in it, the folder is a folder to replace
+        std::fs::write(root.join("Mini/Mini.kicad_pro"), "{}").unwrap();
+        let d = http(addr, "GET", &format!("/api/projects/{mini}"), &[], "").await.json();
+        assert_eq!(d["ordner_leer"], json!(false), "{d}");
+
+        // a sub-project (or device) gets no folder
+        let r = post(json!({"bezeichnung": "Teilplatine", "id_id": mini})).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(r.json()["hinweis"].is_null(), "{}", r.body);
+        let sub = r.json()["id"].as_i64().unwrap();
+        assert!(!root.join("Teilplatine").exists());
+        let d = http(addr, "GET", &format!("/api/projects/{sub}"), &[], "").await.json();
+        assert!(d["projekt"]["handbuch"].as_str().unwrap_or_default().is_empty(), "{d}");
+        assert_eq!(d["ordner_leer"], json!(false), "{d}");
+
+        // an existing folder of that name is not taken over
+        std::fs::create_dir(root.join("Belegt")).unwrap();
+        let r = post(json!({"bezeichnung": "Belegt"})).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let h = r.json()["hinweis"].as_str().unwrap_or_default().to_string();
+        assert!(h.contains("Projektordner nicht angelegt") && h.contains("ProjektRoot") && h.contains("„Belegt“"), "{h}");
+
+        // a name a project in the trash owns: the note names the trash
+        let alt = projects::create(&db, &Actor::new("t"), crate::data! {"bezeichnung" => "Alt"}).await.unwrap();
+        domain::projectzip::create_default_folder(&db, &st.files, &Actor::new("t"), alt, "Alt").await.unwrap();
+        domain::projecttrash::delete(&db, &st.files, &Actor::new("t"), alt, false).await.unwrap();
+        assert!(!root.join("Alt").exists(), "moved to the trash");
+        let r = post(json!({"bezeichnung": "Alt"})).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let h = r.json()["hinweis"].as_str().unwrap_or_default().to_string();
+        assert!(h.contains("Papierkorb"), "{h}");
+        assert!(!root.join("Alt").exists());
+
+        // no valid folder name: a note, the project exists
+        let r = post(json!({"bezeichnung": "???"})).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(r.json()["id"].as_i64().is_some());
+        assert!(r.json()["hinweis"].as_str().unwrap_or_default().contains("keinen gültigen Ordnernamen"), "{}", r.body);
     }
 
     /// Project folder as ZIP over REST: `lesen` gets 403, a write without Origin is

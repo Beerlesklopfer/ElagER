@@ -151,9 +151,10 @@ pub async fn precheck(db: &Db, fa: &FileAccess, id: i64, replace_link: Option<bo
     if replace_link == Some(false) {
         // any stored folder counts, even one that cannot be resolved here
         if let Some(h) = p.text("handbuch").filter(|h| !h.trim().is_empty()) {
-            // an empty folder (the default folder of a new project) holds nothing to replace
+            // an empty folder directly below the project root (the default folder of a
+            // new project) holds nothing to replace
             let ph = projects::placeholders(db).await?;
-            if fa.translate(&h, &ph).is_some_and(|t| empty_dir(&t)) {
+            if empty_root_folder(fa, &ph, &h) {
                 return Ok((root, p));
             }
             return Err(conflict(format!(
@@ -237,9 +238,20 @@ pub async fn store<R: Read + Seek + Send + 'static>(db: &Db, fa: &FileAccess, ac
     Ok(Stored { project, extracted, handbuch })
 }
 
+/// Whether the stored folder `h` is an existing, empty folder directly below the
+/// project root (the default folder of a new project, nothing unpacked yet). An
+/// empty folder elsewhere (an unmounted share's mount point) does not count.
+pub fn empty_root_folder(fa: &FileAccess, ph: &crate::files::Placeholders, h: &str) -> bool {
+    let Some(root) = fa.project_root.as_deref() else { return false };
+    let Some(t) = fa.translate(h, ph) else { return false };
+    let Ok(c) = std::fs::canonicalize(&t) else { return false };
+    c.parent().is_some_and(|p| same_path(p, root)) && c.is_dir() && empty_dir(&c)
+}
+
 /// Same path, as text (no file system access: the folder may not exist yet).
+/// Windows' verbatim prefix (`\\?\`, from canonicalize) does not count.
 fn same_path(a: &Path, b: &Path) -> bool {
-    let t = |p: &Path| p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_string();
+    let t = |p: &Path| crate::files::plain(p).replace('\\', "/").trim_end_matches('/').to_string();
     if cfg!(windows) {
         t(a).eq_ignore_ascii_case(&t(b))
     } else {
@@ -288,14 +300,7 @@ async fn linked_elsewhere(db: &Db, fa: &FileAccess, ph: &crate::files::Placehold
 /// Sets the project's folder to `dir`; when that fails the folder is removed again
 /// (it was created by this upload).
 pub async fn link(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, dir: &Path) -> Result<String> {
-    let r = async {
-        let ph = projects::placeholders(db).await?;
-        let stored = handbuch_value(fa, &ph, dir);
-        check_length(&stored)?;
-        projects::update(db, actor, id, crate::data! {"handbuch" => stored.clone()}).await?;
-        Ok(stored)
-    }
-    .await;
+    let r = set_folder(db, fa, actor, id, dir).await;
     if r.is_err() {
         let d = dir.to_path_buf();
         let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(d)).await;
@@ -303,45 +308,88 @@ pub async fn link(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, dir: &Path) 
     r
 }
 
+/// Stores `dir` as the project's folder (EleLa's form where possible).
+async fn set_folder(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, dir: &Path) -> Result<String> {
+    let ph = projects::placeholders(db).await?;
+    let stored = handbuch_value(fa, &ph, dir);
+    check_length(&stored)?;
+    projects::update(db, actor, id, crate::data! {"handbuch" => stored.clone()}).await?;
+    Ok(stored)
+}
+
+/// Message for a folder name already taken below the project root.
+fn default_exists_message(folder: &str) -> anyhow::Error {
+    conflict(format!(
+        "In der Projektordner-Ablage (ProjektRoot) gibt es schon einen Ordner „{folder}“ – \
+         den Projektordner von Hand eintragen oder das Projekt anders benennen"
+    ))
+}
+
 /// A new, empty folder below the project root, named after the project, linked as
 /// the project's folder. For a project created without a folder: an existing folder
 /// of that name is never taken over.
 pub async fn create_default_folder(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, name: &str) -> Result<String> {
     let root = fa.project_root.clone().ok_or_else(|| conflict(not_configured(fa)))?;
-    let folder = folder_name(name).ok_or_else(|| invalid("Aus dem Projektnamen lässt sich kein Ordnername bilden"))?;
+    let folder = folder_name(name).ok_or_else(|| invalid(format!("„{name}“ ergibt keinen gültigen Ordnernamen")))?;
     let dir = root.join(&folder);
-    if dir.exists() {
-        return Err(conflict(format!(
-            "Im Projektordner gibt es schon einen Ordner „{folder}“ – den Projektordner von Hand eintragen oder das Projekt anders benennen"
-        )));
+    if dir.symlink_metadata().is_ok() {
+        return Err(default_exists_message(&folder));
     }
-    // a folder name another project still owns (also one in the trash) is not taken over
+    // before anything is created: the value fits EleLa's column, no other project
+    // owns the name (also one in the trash: restoring brings the folder back there)
     let ph = projects::placeholders(db).await?;
+    check_length(&handbuch_value(fa, &ph, &dir))?;
     if let Some(other) = linked_elsewhere(db, fa, &ph, id, &dir).await? {
         return Err(conflict(format!("Der Ordner „{folder}“ gehört schon zu Projekt {other}")));
     }
     let d = dir.clone();
-    tokio::task::spawn_blocking(move || {
+    let made = tokio::task::spawn_blocking(move || {
         let mut b = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o750);
-        b.create(&d)
+        b.create(&d)?;
+        // the mode above is reduced by the umask: set it as the other project folders
+        #[cfg(unix)]
+        std::fs::set_permissions(&d, std::os::unix::fs::PermissionsExt::from_mode(0o750))?;
+        Ok::<_, std::io::Error>(())
     })
-    .await??;
-    link(db, fa, actor, id, &dir).await
+    .await?;
+    match made {
+        Ok(()) => {}
+        // created by someone else in the meantime: not ours to take over
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(default_exists_message(&folder)),
+        Err(e) => {
+            // only our own empty folder goes again, never anything inside it
+            let d = dir.clone();
+            let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir(d)).await;
+            return Err(e.into());
+        }
+    }
+    let r = set_folder(db, fa, actor, id, &dir).await;
+    if r.is_err() {
+        // remove_dir fails on a folder someone filled in the meantime: it stays
+        let d = dir.clone();
+        let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir(d)).await;
+    }
+    r
 }
 
-/// After a project was created without a folder: its default folder below the
-/// project root. Without a project root there is no folder to make (no note). A
-/// failure is a note for the caller, never an error: the project exists.
-pub async fn default_folder_note(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, name: &str) -> Option<String> {
-    if fa.project_root.is_none() {
-        return None;
+/// After a project was created: the default folder below the project root for a
+/// top-level project without a folder. Sub-projects and devices (with a parent) get
+/// none, nor does anything happen without a project root (no note). A failure is a
+/// note for the caller, never an error: the project exists.
+pub async fn default_folder_note(db: &Db, fa: &FileAccess, actor: &Actor, id: i64) -> Option<String> {
+    fa.project_root.as_ref()?;
+    let r = async {
+        let p = crate::db::crud::get(db, "projekt", id).await?.ok_or_else(|| not_found(format!("Projekt #{id} nicht gefunden")))?;
+        let has_folder = p.text("handbuch").is_some_and(|h| !h.trim().is_empty());
+        if has_folder || p.int("id_id").unwrap_or(0) != 0 {
+            return Ok(());
+        }
+        create_default_folder(db, fa, actor, id, &p.text("bezeichnung").unwrap_or_default()).await.map(|_| ())
     }
-    match create_default_folder(db, fa, actor, id, name).await {
-        Ok(_) => None,
-        Err(e) => Some(format!("Projekt angelegt, Projektordner nicht angelegt: {e}")),
-    }
+    .await;
+    r.err().map(|e: anyhow::Error| format!("Projekt angelegt, Projektordner nicht angelegt: {e}"))
 }
 
 /// Reads the end-of-central-directory records (classic and Zip64) from the file's
@@ -854,6 +902,72 @@ mod tests {
         // an ordinary ZIP passes
         extract(Cursor::new(make_zip(&[("p/a.txt", b"a")])), &r, "P").unwrap();
         only(&r, &["P"]);
+    }
+
+    /// precheck without replace_link: only an empty folder directly below the project
+    /// root (the default folder) is passed; an empty folder elsewhere (the mount point
+    /// of an unmounted share), a nested one and a filled one still give 409.
+    #[tokio::test]
+    async fn precheck_empty_folder_only_below_root() {
+        use crate::data;
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let a = Actor::new("tester");
+        let docs = dir.path().join("docs");
+        std::fs::create_dir_all(docs.join("projekte/Leer/innen")).unwrap();
+        std::fs::create_dir_all(docs.join("projekte/Voll")).unwrap();
+        std::fs::write(docs.join("projekte/Voll/a.kicad_pro"), "{}").unwrap();
+        std::fs::create_dir_all(docs.join("cifs-mount")).unwrap();
+        let fa = FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap().with_project_root(&docs.join("projekte"));
+        let root = fa.project_root.clone().unwrap();
+        let mk = |name: &str, h: PathBuf| {
+            let (db, a, name) = (db.clone(), a.clone(), name.to_string());
+            async move { projects::create(&db, &a, data! {"bezeichnung" => name, "handbuch" => h.display().to_string()}).await.unwrap() }
+        };
+        let fresh = projects::create(&db, &a, data! {"bezeichnung" => "Frisch"}).await.unwrap();
+        create_default_folder(&db, &fa, &a, fresh, "Frisch").await.unwrap();
+        assert!(precheck(&db, &fa, fresh, Some(false)).await.is_ok());
+        let mount = mk("Mount", docs.join("cifs-mount")).await;
+        let nested = mk("Innen", root.join("Leer/innen")).await;
+        let full = mk("Voll", root.join("Voll")).await;
+        let gone = mk("Weg", root.join("Fehlt")).await;
+        for id in [mount, nested, full, gone] {
+            let e = precheck(&db, &fa, id, Some(false)).await.unwrap_err();
+            assert!(matches!(e.downcast_ref::<super::super::DomainError>(), Some(super::super::DomainError::Conflict(_))), "{e}");
+            assert!(e.to_string().contains("schon einen Projektordner"), "{e}");
+        }
+    }
+
+    /// create_default_folder: the name check before anything is created, a path
+    /// too long for EleLa leaves no folder, a link failure removes only the empty
+    /// folder; the folder is 750.
+    #[tokio::test]
+    async fn default_folder_checks_first() {
+        use crate::data;
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let a = Actor::new("tester");
+        let docs = dir.path().join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        let fa = FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap().with_project_root(&docs.join("projekte"));
+        let root = fa.project_root.clone().unwrap();
+        let p = projects::create(&db, &a, data! {"bezeichnung" => "Lang"}).await.unwrap();
+        // 100 characters of name below a deep root: longer than EleLa's 250
+        let deep = docs.join("x".repeat(80)).join("y".repeat(80));
+        std::fs::create_dir_all(&deep).unwrap();
+        let fa_deep = FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap().with_project_root(&deep);
+        let long = "L".repeat(100);
+        let e = create_default_folder(&db, &fa_deep, &a, p, &long).await.unwrap_err().to_string();
+        assert!(e.contains("Pfad zu lang"), "{e}");
+        assert!(!deep.join(&long).exists(), "nothing created");
+        // a project that does not exist: the link fails, the empty folder goes again
+        let e = create_default_folder(&db, &fa, &a, 99_999, "Geist").await;
+        assert!(e.is_err());
+        assert!(!root.join("Geist").exists());
+        // a later one of the same name works (nothing left behind)
+        assert!(create_default_folder(&db, &fa, &a, p, "Geist").await.is_ok());
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(root.join("Geist")).unwrap().permissions()) & 0o777, 0o750);
     }
 
     /// The caller goes away (client disconnect) right after the job started: the

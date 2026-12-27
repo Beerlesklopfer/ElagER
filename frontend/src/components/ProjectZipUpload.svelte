@@ -3,7 +3,8 @@
 <script>
   // "Projektordner hochladen (ZIP)": the server unpacks the ZIP into a new project
   // folder and links it to the project. With a folder already linked it asks first:
-  // only the link changes, the old folder stays.
+  // only the link changes, the old folder stays. An empty default folder (ordner_leer)
+  // is no folder here: the ZIP is unpacked into it.
   import { t } from '../lib/i18n.svelte.js';
   import { ask } from '../lib/confirm.svelte.js';
   import { fail, toast } from '../lib/toast.svelte.js';

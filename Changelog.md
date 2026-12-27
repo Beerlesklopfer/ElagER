@@ -6,11 +6,12 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ### 2026-12-27 – Neues Projekt bekommt seinen Projektordner (`feat/projekt-ordner-anlegen`)
 
-- **Projektordner beim Anlegen:** Ein Projekt, das ohne Projektordner angelegt wird (Oberfläche `POST /api/projects` und MCP `create_project`), bekommt einen neuen, leeren Ordner unter `ProjektRoot`, benannt nach dem Projekt (Rechte 750), und ist damit verknüpft. Ohne `ProjektRoot` geschieht nichts.
-- **Nie übernehmen:** Gibt es dort schon einen Ordner dieses Namens oder gehört er einem anderen Projekt (auch im Papierkorb), wird nichts übernommen; das Projekt entsteht trotzdem, der Grund steht im Hinweis. Ein Fehler beim Ordner verhindert nie das Projekt; Ordner- und Mail-Hinweis werden zusammengeführt.
-- **ZIP direkt danach:** Ein leerer Standardordner gilt bei „Projektordner hochladen (ZIP)“ ohne „Verknüpfung ersetzen“ nicht als vorhandener Ordner.
-- **Tests:** MCP `create_project` ohne Projekt-Stammordner, mit Stammordner (Ordner angelegt, 750, ZIP-Vorprüfung frei), zweites Projekt gleichen Namens (Hinweis, kein Übernehmen), eigener Ordner (kein Standardordner).
-- **Doku:** Handbuch KiCad („Wie ein Projektordner auf den Server kommt“), Beschreibung von `create_project`.
+- **Projektordner beim Anlegen:** Ein Projekt auf oberster Ebene, das ohne Projektordner angelegt wird (Oberfläche `POST /api/projects` und MCP `create_project`), bekommt einen neuen, leeren Ordner direkt unter `ProjektRoot`, benannt nach dem Projekt (Rechte 750, unabhängig von der umask), und ist damit verknüpft. Unterprojekte und Geräte (mit übergeordnetem Projekt) bekommen keinen. Ohne `ProjektRoot` geschieht nichts.
+- **Nie übernehmen:** Gibt es dort schon einen Ordner dieses Namens (auch wenn er im selben Moment entsteht) oder gehört er einem anderen Projekt (auch im Papierkorb), wird nichts übernommen; das Projekt entsteht trotzdem, der Grund steht im Hinweis. Die Pfadlänge für EleLa wird vor dem Anlegen geprüft; schlägt das Verknüpfen fehl, wird nur der eigene leere Ordner wieder entfernt, nie sein Inhalt. Ein Fehler beim Ordner verhindert nie das Projekt; Ordner- und Mail-Hinweis werden zusammengeführt.
+- **ZIP direkt danach:** Ein leerer Ordner direkt unter `ProjektRoot` gilt bei „Projektordner hochladen (ZIP)“ ohne „Verknüpfung ersetzen“ nicht als vorhandener Ordner; ein leerer Ordner anderswo (Einhängepunkt einer nicht eingehängten Freigabe) weiter schon. Die Projektansicht bekommt dafür `ordner_leer` und fragt bei einem leeren Standardordner nicht mehr nach dem Ersetzen der Verknüpfung. Pfadvergleich ohne Windows-Präfix `\\?\`.
+- **Tests:** MCP `create_project` ohne/mit Stammordner (angelegt, 750, ZIP-Vorprüfung frei), gleicher Name, eigener Ordner, Unterprojekt; REST `POST /api/projects` (Ordner, `ordner_leer`, Unterprojekt ohne Ordner, vorhandener Ordner, Name eines Projekts im Papierkorb, Name ohne gültigen Ordnernamen); Vorprüfung nur direkt unter `ProjektRoot`; Längenprüfung vor dem Anlegen und Aufräumen nur des leeren Ordners; Oberfläche `zipHasFolder`.
+- **Doku:** Handbuch KiCad („Wie ein Projektordner auf den Server kommt“), Beschreibungen von `create_project` und `upload_project_zip`.
+- **Später:** Den leeren Standardordner entfernen, wenn die Verknüpfung auf einen anderen Ordner wechselt.
 
 ### 2026-12-22 – Nachweise an freigegebenen Belegen nachreichen (`feat/nachweis-nachreichen`)
 

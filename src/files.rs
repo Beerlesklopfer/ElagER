@@ -81,7 +81,7 @@ fn native(s: &str) -> String {
 
 /// Path as text without Windows' verbatim prefix (`\\?\C:\…`, `\\?\UNC\srv\…`)
 /// that `canonicalize` adds there.
-fn plain(p: &Path) -> String {
+pub(crate) fn plain(p: &Path) -> String {
     let s = p.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
         return format!(r"\\{rest}");
